@@ -18,6 +18,19 @@ from udata_hydra.logger import quiet_logs
 from udata_hydra.utils import download_file, storage_path
 
 
+async def _download_catalog(url: str) -> str:
+    """Download the resources catalog CSV to a temporary file and return its path.
+    The caller is responsible for deleting the file."""
+    log.info(f"Downloading resources catalog from {url}...")
+    with NamedTemporaryFile(dir=storage_path(""), delete=False) as fd:
+        try:
+            await download_file(url, fd)
+        except Exception:
+            os.unlink(fd.name)
+            raise
+    return fd.name
+
+
 async def _load_catalog(
     url: str | None = None,
     drop_meta: bool = False,
@@ -43,17 +56,15 @@ async def _load_catalog(
                 for row in bar.iter(rows):
                     yield row
 
-        fd = None
+        catalog_path = None
         try:
-            log.info(f"Downloading resources catalog from {url}...")
-            with NamedTemporaryFile(dir=storage_path(""), delete=False) as fd:
-                await download_file(url, fd)
+            catalog_path = await _download_catalog(url)
             log.info("Upserting resources catalog in database...")
             conn = await connection()
             # Upsert first, then flag the resources missing from the catalog as deleted:
             # a failure midway leaves the existing catalog untouched instead of all deleted.
             seen_ids: list[str] = []
-            with open(fd.name) as fd:
+            with open(catalog_path) as fd:
                 reader = csv.DictReader(fd, delimiter=";")
                 rows = list(reader)
                 for row in iter_with_progressbar_or_quiet(rows, quiet):
@@ -108,9 +119,8 @@ async def _load_catalog(
             sentry_sdk.capture_exception(e)
             raise
         finally:
-            if fd:
-                fd.close()
-                os.unlink(fd.name)
+            if catalog_path:
+                os.unlink(catalog_path)
 
 
 @cli.command()
