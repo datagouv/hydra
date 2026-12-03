@@ -189,7 +189,9 @@ class Zip(DataFormat):
             dataset_id=self.dataset_id,
         )
 
-    async def analyse(self, check: dict, debug_insert: bool = False) -> None:
+    async def analyse(
+        self, check: dict, debug_insert: bool = False, force_analysis: bool = False
+    ) -> None:
         """Extract the archive and run the analysis of the format it holds"""
         from udata_hydra.analysis.resource import _analysis_job_and_state
 
@@ -213,4 +215,4 @@ class Zip(DataFormat):
         log.debug(f"Extracted {file.file_name} from archive, analysing it as {type(file).__name__}")
         job, state = _analysis_job_and_state(type(file))
         await ResourceJobStatus.update(resource_id, "zip", job, state)
-        await file.analyse(check=check, debug_insert=debug_insert)
+        await file.analyse(check=check, debug_insert=debug_insert, force_analysis=force_analysis)

@@ -1,10 +1,11 @@
-import hashlib
+import json
 
 import nest_asyncio2 as nest_asyncio
 import pytest
 
 from udata_hydra import context
 from udata_hydra.cli import analyse_csv_cli
+from udata_hydra.db import parsing_table_name
 from udata_hydra.db.check import Check
 
 pytestmark = pytest.mark.asyncio
@@ -31,6 +32,49 @@ async def test_csv_analysis_from_catalog(
         await analyse_csv_cli(check_id=None, url=url, debug_insert=False)
 
 
+async def test_csv_analysis_ignores_the_previous_analysis(
+    setup_catalog, rmock, db, fake_check, produce_mock
+):
+    """A manual analysis is asked when the previous one looks wrong: it must not be kept"""
+    check = await fake_check(headers={"content-type": "text/csv"})
+    table_name = parsing_table_name(check["url"])
+    # a previous analysis too loose for the data, which the file still fits: integers as strings
+    previous_analysis = {
+        "encoding": "utf-8",
+        "separator": ",",
+        "header_row_idx": 0,
+        "header": ["a"],
+        "columns": {"a": {"score": 1.0, "format": "string", "python_type": "string"}},
+        "categorical": None,
+        "formats": {"string": ["a"]},
+        "columns_fields": None,
+        "columns_labels": None,
+        "profile": None,
+        "total_lines": 2,
+    }
+    await db.execute(
+        "INSERT INTO tables_index(parsing_table, csv_detective, resource_id, dataset_id, url) "
+        "VALUES($1, $2, $3, $4, $5)",
+        table_name,
+        json.dumps(previous_analysis),
+        check["resource_id"],
+        check["dataset_id"],
+        check["url"],
+    )
+    await db.execute(f'CREATE TABLE "{table_name}"(__id serial PRIMARY KEY, a VARCHAR)')
+    await db.execute(f"INSERT INTO \"{table_name}\" (a) VALUES ('1'), ('5')")
+    rmock.get(check["url"], status=200, body="a\n1\n5\n")
+
+    await analyse_csv_cli(check_id=str(check["id"]))
+
+    res = await db.fetch(
+        "SELECT csv_detective FROM tables_index WHERE resource_id=$1 ORDER BY created_at DESC",
+        check["resource_id"],
+    )
+    assert len(res) == 2
+    assert json.loads(res[0]["csv_detective"])["columns"]["a"]["format"] == "int"
+
+
 async def test_csv_analysis_with_debug_insert(setup_catalog, rmock, db, fake_check, produce_mock):
     """Test the analyse-csv CLI command with debug insert mode"""
 
@@ -49,7 +93,7 @@ async def test_csv_analysis_with_debug_insert(setup_catalog, rmock, db, fake_che
     csv_pool = await context.pool("csv")
 
     # Find the table that was created (it uses MD5 hash of URL)
-    table_hash = hashlib.md5(url.encode()).hexdigest()
+    table_hash = parsing_table_name(url)
 
     table_entry = await csv_pool.fetchrow(
         "SELECT * FROM tables_index WHERE parsing_table = $1", table_hash
@@ -87,7 +131,7 @@ async def test_csv_analysis_from_external_url(setup_catalog, rmock, db, produce_
 
     # Check that no tables remain for this URL (they should be cleaned up)
 
-    table_hash = hashlib.md5(external_url.encode()).hexdigest()
+    table_hash = parsing_table_name(external_url)
 
     table_entry = await csv_pool.fetchrow(
         "SELECT * FROM tables_index WHERE parsing_table = $1", table_hash
