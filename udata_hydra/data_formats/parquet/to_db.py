@@ -1,4 +1,3 @@
-import hashlib
 import json
 import logging
 from typing import TYPE_CHECKING, Iterator
@@ -12,10 +11,10 @@ from udata_hydra import context
 from udata_hydra.analysis import helpers
 from udata_hydra.analysis.tables_index import insert_tables_index_entry
 from udata_hydra.conversion.schema import compute_create_table_query
-from udata_hydra.data_formats import Parquet
-from udata_hydra.db import build_db_columns_mapping, compute_insert_query
+from udata_hydra.data_formats.parquet import Parquet
+from udata_hydra.db import build_db_columns_mapping, compute_insert_query, parsing_table_name
 from udata_hydra.db.check import Check
-from udata_hydra.db.resource import Resource
+from udata_hydra.db.resource_job_status import ResourceJobStatus
 from udata_hydra.utils import ParseException
 
 if TYPE_CHECKING:
@@ -60,7 +59,7 @@ async def parquet_to_db(
     """
     from udata_hydra.data_formats import Table
 
-    table_name = hashlib.md5(check["url"].encode("utf-8")).hexdigest()
+    table_name = parsing_table_name(check["url"])
 
     log.debug(f"Converting from parquet to db for {table_name}")
 
@@ -70,8 +69,7 @@ async def parquet_to_db(
     file.inspection["columns_mapping"] = {s: pg for s, pg in db_cols.items() if s != pg}
 
     if file.resource_id:
-        # Update resource status to INSERTING_IN_DB
-        await Resource.update(file.resource_id, {"status": "INSERTING_IN_DB"})
+        await ResourceJobStatus.set(file.resource_id, "parquet", "INSERTING_IN_DB")
 
     columns = {
         db_cols[c]: helpers.get_python_type(v) for c, v in file.inspection["columns"].items()
@@ -119,7 +117,6 @@ async def parquet_to_db(
         pqf = pq.ParquetFile(file.path)
         for r in bar.iter(_iter_parquet_rows(pqf)):
             data = {k: v for k, v in zip(columns.keys(), r)}
-            # NB: possible sql injection here, but should not be used in prod
             q = compute_insert_query(table_name=table_name, data=data, returning="__id")
             await db.execute(q, *data.values())
 

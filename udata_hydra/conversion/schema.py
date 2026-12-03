@@ -1,7 +1,7 @@
+import hashlib
 import logging
 
 import pyarrow as pa
-from slugify import slugify
 from sqlalchemy import (
     JSON,
     BigInteger,
@@ -20,7 +20,6 @@ from sqlalchemy.dialects.postgresql import asyncpg
 from sqlalchemy.schema import CreateIndex, CreateTable, Index
 
 from udata_hydra import config
-from udata_hydra.db import PG_MAX_IDENTIFIER_BYTES
 
 log = logging.getLogger("udata-hydra")
 
@@ -36,23 +35,6 @@ PYTHON_TYPE_TO_PG = {
     "binary": LargeBinary,
 }
 
-PYARROW_TYPE_TO_PYTHON = {
-    # using regex because of bits-differing types (e.g. int32 and int64)
-    # the "^" makes sure we don't consider the types of elements within structured objects (lists, dicts)
-    "string$": "string",  # large_string also exists
-    "^double": "float",
-    "^float": "float",
-    "^decimal": "float",
-    "^int": "int",
-    "^bool": "bool",
-    "^date": "date",
-    "^struct": "json",  # dictionary
-    "^list": "json",
-    "^binary": "binary",
-    r"^timestamp\[\ws\]": "datetime",
-    r"^timestamp\[\ws,": "datetime_aware",  # the rest of the field depends on the timezone
-}
-
 PYTHON_TYPE_TO_PA = {
     "string": pa.string(),
     "float": pa.float64(),
@@ -60,7 +42,8 @@ PYTHON_TYPE_TO_PA = {
     "bool": pa.bool_(),
     "json": pa.string(),
     "date": pa.date32(),
-    "datetime": pa.date64(),
+    "datetime": pa.timestamp("us"),
+    "datetime_aware": pa.timestamp("us", tz="UTC"),
     "binary": pa.binary(),
 }
 
@@ -78,7 +61,7 @@ def compute_create_table_query(
 
     indexes_labels = {}
     if indexes:
-        for position, (col_name, index_type) in enumerate(indexes.items()):
+        for col_name, index_type in indexes.items():
             if index_type not in config.SQL_INDEXES_TYPES_SUPPORTED:
                 log.error(
                     f'Index type "{index_type}" is unknown or not supported yet! '
@@ -86,23 +69,22 @@ def compute_create_table_query(
                 )
                 continue
 
-            else:
-                if index_type == "index":
-                    # the table name alone is a 32-character md5, so a verbose column name
-                    # overflows Postgres' identifier limit. The position keeps the fallback
-                    # unique, and also covers a column name slugify empties out entirely
-                    # (one made only of characters it cannot transliterate).
-                    # slugify transliterates to ASCII, so len() here is both chars and bytes.
-                    slug = slugify(col_name)
-                    index_name = f"{table_name}_{slug}_idx"
-                    if not slug or len(index_name) > PG_MAX_IDENTIFIER_BYTES:
-                        index_name = f"{table_name}_{slug[:20]}_{position}_idx"
-                    indexes_labels[index_name] = {"column": col_name, "type": index_type}
-                    # an index asked on a column the file doesn't have raises
-                    # ConstraintColumnNotFoundError, whose message already names the column;
-                    # callers turn it into a ParseException(step="create_table_query")
-                    table.append_constraint(Index(index_name, col_name))
-                # TODO: other index types. Not easy with sqlalchemy, maybe use raw sql?
+            # A declaration outlives the file it was written for: a column renamed or removed upstream
+            # skips its index instead of failing the conversion, after the previous table was dropped.
+            elif col_name not in table.c:
+                log.error(
+                    f'Column "{col_name}" is not in the file anymore. Index for column {col_name} was not created.'
+                )
+                continue
+
+            elif index_type == "index":
+                # Hashed rather than derived from the column name: the table name already takes 32 of
+                # the 63 characters Postgres allows for an identifier, a column name can take up to 63.
+                col_hash = hashlib.md5(col_name.encode("utf-8")).hexdigest()[:8]
+                index_name = f"{table_name}_{col_hash}_idx"
+                indexes_labels[index_name] = {"column": col_name, "type": index_type}
+                table.append_constraint(Index(index_name, col_name))
+            # TODO: other index types. Not easy with sqlalchemy, maybe use raw sql?
 
     compiled_query = CreateTable(table).compile(dialect=asyncpg.dialect())
     query: str = compiled_query.string

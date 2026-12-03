@@ -1,3 +1,4 @@
+import hashlib
 import json
 import re
 from typing import Iterable
@@ -66,6 +67,17 @@ def db_col_name(col: str, mapping: dict[str, str]) -> str:
     return f"{col}{RENAMED_SUFFIX}" if col.lower() in RESERVED_COLS else col
 
 
+def parsing_table_name(url: str) -> str:
+    """Name of the table a resource is parsed into, from its URL."""
+    # `_purge_csv_tables` computes the same name in SQL, with `md5(url)`
+    return hashlib.md5(url.encode("utf-8")).hexdigest()
+
+
+def quote_ident(name: str) -> str:
+    """Escape a PostgreSQL identifier to prevent SQL injection."""
+    return '"' + name.replace('"', '""') + '"'
+
+
 def convert_dict_values_to_json(data: dict) -> dict:
     """
     Convert values in dict that are dict to json for DB serialization
@@ -76,7 +88,7 @@ def convert_dict_values_to_json(data: dict) -> dict:
 
 
 def compute_insert_query(table_name: str, data: dict, returning: str = "id") -> str:
-    columns = ",".join([f'"{k}"' for k in data.keys()])
+    columns = ",".join([quote_ident(k) for k in data.keys()])
     # $1, $2...
     placeholders = ",".join([f"${x + 1}" for x in range(len(data.values()))])
     return f"""
@@ -90,7 +102,7 @@ def compute_update_query(table_name: str, data: dict, returning: str = "*") -> s
     columns = data.keys()
     # $1, $2...
     placeholders = [f"${x + 1}" for x in range(len(data.values()))]
-    set_clause = ",".join([f"{c} = {v}" for c, v in zip(columns, placeholders)])
+    set_clause = ",".join([f"{quote_ident(c)} = {v}" for c, v in zip(columns, placeholders)])
     return f"""
         UPDATE "{table_name}"
         SET {set_clause}

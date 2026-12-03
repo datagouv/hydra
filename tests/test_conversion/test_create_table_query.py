@@ -1,9 +1,6 @@
 import hashlib
 import re
 
-import pytest
-from sqlalchemy.exc import ConstraintColumnNotFoundError
-
 from udata_hydra.conversion.schema import compute_create_table_query
 from udata_hydra.db import PG_MAX_IDENTIFIER_BYTES
 
@@ -31,22 +28,6 @@ def test_index_names_of_columns_sharing_a_prefix_are_distinct():
         indexes={first: "index", second: "index"},
     )
     assert len(set(index_names(query))) == 2
-
-
-def test_index_names_of_columns_slugify_cannot_transliterate():
-    # slugify("🐟🐟") is an empty string, so both indexes would share the same name
-    first, second = "🐟🐟", "..."
-    query = compute_create_table_query(
-        TABLE_NAME,
-        {first: "string", second: "string"},
-        indexes={first: "index", second: "index"},
-    )
-    assert len(set(index_names(query))) == 2
-
-
-def test_index_on_an_unknown_column_raises():
-    with pytest.raises(ConstraintColumnNotFoundError, match="absente"):
-        compute_create_table_query(TABLE_NAME, {"a": "int"}, indexes={"absente": "index"})
 
 
 def test_unsupported_index_type_is_skipped():

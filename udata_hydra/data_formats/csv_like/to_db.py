@@ -1,4 +1,3 @@
-import hashlib
 import logging
 from typing import TYPE_CHECKING
 
@@ -9,10 +8,10 @@ from udata_hydra import context
 from udata_hydra.analysis import helpers
 from udata_hydra.analysis.tables_index import insert_tables_index_entry
 from udata_hydra.conversion.schema import compute_create_table_query
-from udata_hydra.data_formats import CsvLike
-from udata_hydra.db import build_db_columns_mapping, compute_insert_query
+from udata_hydra.data_formats.csv_like import CsvLike
+from udata_hydra.db import build_db_columns_mapping, compute_insert_query, parsing_table_name
 from udata_hydra.db.check import Check
-from udata_hydra.db.resource import Resource
+from udata_hydra.db.resource_job_status import ResourceJobStatus
 from udata_hydra.utils import ParseException
 from udata_hydra.utils.casting import iter_tabular_rows
 
@@ -38,7 +37,7 @@ async def csv_to_db(
     """
     from udata_hydra.data_formats import Table
 
-    table_name = hashlib.md5(check["url"].encode("utf-8")).hexdigest()
+    table_name = parsing_table_name(check["url"])
     inspection: dict | None = file.inspection
     log.debug(
         f"Converting from {engine_to_file.get(inspection.get('engine', ''), 'CSV')} "
@@ -51,8 +50,7 @@ async def csv_to_db(
     inspection["columns_mapping"] = {s: pg for s, pg in db_cols.items() if s != pg}
 
     if file.resource_id:
-        # Update resource status to INSERTING_IN_DB
-        await Resource.update(file.resource_id, {"status": "INSERTING_IN_DB"})
+        await ResourceJobStatus.set(file.resource_id, "csv", "INSERTING_IN_DB")
 
     columns = {db_cols[c]: helpers.get_python_type(v) for c, v in inspection["columns"].items()}
 
@@ -97,7 +95,6 @@ async def csv_to_db(
         bar = ProgressBar(total=inspection["total_lines"])
         for r in bar.iter(iter_tabular_rows(file.path, inspection, cast_json=False)):
             data = {k: v for k, v in zip(columns.keys(), r)}
-            # NB: possible sql injection here, but should not be used in prod
             q = compute_insert_query(table_name=table_name, data=data, returning="__id")
             await db.execute(q, *data.values())
 

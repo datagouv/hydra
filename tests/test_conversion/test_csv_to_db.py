@@ -24,7 +24,10 @@ pytestmark = pytest.mark.asyncio
         ("2.0|1020,20|test|false", (1, 2, 1020.2, "test", False), "|"),
     ),
 )
-async def test_csv_to_db_simple_type_casting(db, line_expected, clean_db, fake_check):
+async def test_csv_to_db_simple_type_casting(
+    db, line_expected, clean_db, fake_check, insert_fake_resource
+):
+    await insert_fake_resource()
     check = await fake_check()
     line, expected, separator = line_expected
     header = separator.join(["int", "float", "string", "bool"])
@@ -67,7 +70,10 @@ async def test_csv_to_db_simple_type_casting(db, line_expected, clean_db, fake_c
         ),
     ),
 )
-async def test_csv_to_db_complex_type_casting(db, line_expected, clean_db, fake_check):
+async def test_csv_to_db_complex_type_casting(
+    db, line_expected, clean_db, fake_check, insert_fake_resource
+):
+    await insert_fake_resource()
     check = await fake_check()
     line, expected = line_expected
     with NamedTemporaryFile() as fp:
@@ -82,7 +88,39 @@ async def test_csv_to_db_complex_type_casting(db, line_expected, clean_db, fake_
     assert dict(res[0]) == {k: v for k, v in zip(cols, expected)}
 
 
-async def test_basic_sql_injection(db, clean_db, fake_check):
+@pytest.mark.parametrize(
+    "values_expected",
+    (
+        # a value no other value of the column disambiguates is read day-first
+        (["05/03/2022"], [date(2022, 3, 5)]),
+        # a single day-only value settles the format of the whole column...
+        (["03/04/2022", "25/04/2022"], [date(2022, 4, 3), date(2022, 4, 25)]),
+        # ...and the same value is read the other way around in a month-first column
+        (["03/04/2022", "04/25/2022"], [date(2022, 3, 4), date(2022, 4, 25)]),
+        # the same disambiguation happens in a year-first column, where the ambiguous
+        # value would otherwise be read as year-month-day
+        (["2022/03/05", "2022/25/04"], [date(2022, 5, 3), date(2022, 4, 25)]),
+    ),
+)
+async def test_csv_to_db_ambiguous_date_column(
+    db, values_expected, clean_db, fake_check, insert_fake_resource
+):
+    await insert_fake_resource()
+    check = await fake_check()
+    values, expected = values_expected
+    rows = "\n".join(f"{index};{value}" for index, value in enumerate(values, start=1))
+    with NamedTemporaryFile() as fp:
+        fp.write(f"int;date\n{rows}".encode("utf-8"))
+        fp.seek(0)
+        file = Csv(file_name=os.path.basename(fp.name), resource_id=RESOURCE_ID)
+        await file.inspect()
+        table = await file.to_db(check=check)
+    res = await db.fetch(f'SELECT date FROM "{table.table_name}" ORDER BY __id')
+    assert [row["date"] for row in res] == expected
+
+
+async def test_basic_sql_injection(db, clean_db, fake_check, insert_fake_resource):
+    await insert_fake_resource()
     check = await fake_check()
     # tries to execute
     # CREATE TABLE table_name("int" integer, "col_name" text);DROP TABLE toto;--)
@@ -98,7 +136,8 @@ async def test_basic_sql_injection(db, clean_db, fake_check):
     assert res[injection] == "test"
 
 
-async def test_percentage_column(db, clean_db, fake_check):
+async def test_percentage_column(db, clean_db, fake_check, insert_fake_resource):
+    await insert_fake_resource()
     check = await fake_check()
     with NamedTemporaryFile() as fp:
         fp.write("int,% mon pourcent\n1,test".encode("utf-8"))
@@ -110,7 +149,8 @@ async def test_percentage_column(db, clean_db, fake_check):
     assert res["% mon pourcent"] == "test"
 
 
-async def test_reserved_column_name(db, clean_db, fake_check):
+async def test_reserved_column_name(db, clean_db, fake_check, insert_fake_resource):
+    await insert_fake_resource()
     check = await fake_check()
     with NamedTemporaryFile() as fp:
         fp.write("int,xmin\n1,test".encode("utf-8"))
@@ -128,9 +168,10 @@ LONG_COL_ACCENTS = "Répartition des émissions de gaz à effet de serre par sec
 
 
 @pytest.mark.parametrize("long_col", (LONG_COL, LONG_COL_ACCENTS))
-async def test_long_column_name(db, clean_db, fake_check, long_col):
+async def test_long_column_name(db, clean_db, fake_check, insert_fake_resource, long_col):
     """Column names that don't fit in Postgres are truncated instead of failing the analysis."""
     assert len(long_col.encode("utf-8")) > 63
+    await insert_fake_resource()
     check = await fake_check()
     with NamedTemporaryFile() as fp:
         fp.write(f"int,{long_col}\n1,test".encode("utf-8"))
@@ -149,8 +190,9 @@ async def test_long_column_name(db, clean_db, fake_check, long_col):
     assert table.inspection["columns_mapping"].keys() == {long_col}
 
 
-async def test_index_on_long_column_name(db, clean_db, fake_check):
-    """The index name embeds a 32-char md5 table name, so it needs truncating too."""
+async def test_index_on_long_column_name(db, clean_db, fake_check, insert_fake_resource):
+    """The index name embeds a 32-char md5 table name, so it must not embed the column name."""
+    await insert_fake_resource()
     check = await fake_check()
     with NamedTemporaryFile() as fp:
         fp.write(f"int,{LONG_COL}\n1,test".encode("utf-8"))
@@ -167,10 +209,11 @@ async def test_index_on_long_column_name(db, clean_db, fake_check):
         assert len(idx["index_name"].encode("utf-8")) <= 63
 
 
-async def test_indexes_on_columns_sharing_a_prefix(db, clean_db, fake_check):
-    """Two long column names slugify to the same prefix: their indexes must not collide."""
+async def test_indexes_on_columns_sharing_a_prefix(db, clean_db, fake_check, insert_fake_resource):
+    """Two long column names truncated to the same prefix: their indexes must not collide."""
     prefix = "Nombre de logements sociaux conventionnés livrés au cours de l'année "
     first, second = prefix + "2023", prefix + "2024"
+    await insert_fake_resource()
     check = await fake_check()
     with NamedTemporaryFile() as fp:
         fp.write(f"int,{first},{second}\n1,a,b".encode("utf-8"))
@@ -187,8 +230,9 @@ async def test_indexes_on_columns_sharing_a_prefix(db, clean_db, fake_check):
     assert mapping[second] in indexed_columns
 
 
-async def test_index_on_reserved_column_name(db, clean_db, fake_check):
+async def test_index_on_reserved_column_name(db, clean_db, fake_check, insert_fake_resource):
     """table_indexes keys are source names: they must go through the mapping."""
+    await insert_fake_resource()
     check = await fake_check()
     with NamedTemporaryFile() as fp:
         fp.write(b"int,xmin\n1,test")
@@ -202,8 +246,9 @@ async def test_index_on_reserved_column_name(db, clean_db, fake_check):
     assert "xmin__hydra_renamed" in [idx["column_name"] for idx in indexes]
 
 
-async def test_debug_insert_with_renamed_columns(db, clean_db, fake_check):
+async def test_debug_insert_with_renamed_columns(db, clean_db, fake_check, insert_fake_resource):
     """The row-by-row debug path inserts into the actual PG columns, not the source names."""
+    await insert_fake_resource()
     check = await fake_check()
     with NamedTemporaryFile() as fp:
         fp.write(f"xmin,{LONG_COL}\n1,test".encode("utf-8"))

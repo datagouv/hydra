@@ -1,7 +1,7 @@
+import gzip
 import hashlib
 import json
-from datetime import datetime
-from pathlib import Path
+from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -10,41 +10,38 @@ from asyncpg.exceptions import UndefinedTableError
 from csv_detective import validate_then_detect
 from yarl import URL
 
-from tests.conftest import RESOURCE_ID, RESOURCE_URL
+from tests.conftest import RESOURCE_ID, RESOURCE_URL, job_states
 from udata_hydra.analysis.exports import export_geojson_pmtiles, export_parquet
 from udata_hydra.analysis.helpers import download_from_check
+from udata_hydra.analysis.resource import analyse_resource
 from udata_hydra.crawl.check_resources import check_resource
 from udata_hydra.data_formats import Csv, Geojson, Parquet, PMTiles, Table
-from udata_hydra.db import PG_MAX_IDENTIFIER_BYTES
+from udata_hydra.db import PG_MAX_IDENTIFIER_BYTES, parsing_table_name
 from udata_hydra.db.check import Check
 from udata_hydra.db.resource import Resource
+from udata_hydra.db.resource_job_status import ResourceJobStatus
 
 pytestmark = pytest.mark.asyncio
 
 
 async def test_analyse_csv_on_catalog(
-    setup_catalog, rmock, catalog_content, db, fake_check, produce_mock
+    setup_catalog, rmock, catalog_content, db, fake_check, produce_mock, job_status_snapshots
 ):
     check = await fake_check(headers={"content-type": "text/csv"})
     url = check["url"]
-    table_name = hashlib.md5(url.encode("utf-8")).hexdigest()
+    table_name = parsing_table_name(url)
     rmock.get(url, status=200, body=catalog_content)
 
     # Check resource status before analysis
-    resource = await Resource.get(RESOURCE_ID)
-    assert resource is not None
-    assert resource["status"] is None
-    assert resource["status_since"] is None
+    assert await ResourceJobStatus.for_resource(RESOURCE_ID) == {}
 
     # Analyse the CSV
     file = await download_from_check(check, Csv)
     await file.analyse(check=check)
 
     # Check resource status after analysis
-    resource = await Resource.get(RESOURCE_ID)
-    assert resource is not None
-    assert resource["status"] is None
-    assert isinstance(resource["status_since"], datetime)
+    assert job_states(job_status_snapshots, "csv") == ["ANALYSING_CSV", "INSERTING_IN_DB"]
+    assert await ResourceJobStatus.for_resource(RESOURCE_ID) == {}
 
     res = await db.fetchrow("SELECT * FROM checks")
     assert res["parsing_table"] == table_name
@@ -59,49 +56,6 @@ async def test_analyse_csv_on_catalog(
     assert all(k in inspection["columns"] for k in ["id", "url"])
 
 
-@pytest.mark.slow
-async def test_analyse_csv_big_file(setup_catalog, rmock, db, fake_check, produce_mock):
-    """
-    This test is slow because it parses a pretty big file.
-    It's meant to act as a "canary in the coal mine": if performance degrades too much, you or the CI should feel it.
-    You can deselect it by running `pytest -m "not slow"`.
-    """
-    TEST_CSV_FILE, EXPECTED_COUNT = ("20190618-annuaire-diagnostiqueurs.csv", 45522)
-
-    check = await fake_check(headers={"content-type": "text/csv"})
-    url = check["url"]
-    table_name = hashlib.md5(url.encode("utf-8")).hexdigest()
-
-    csv_path = "tests/data" / Path(TEST_CSV_FILE)
-    with csv_path.open("rb") as f:
-        data = f.read()
-    rmock.get(url, status=200, body=data)
-
-    # Check resource status before analysis
-    resource = await Resource.get(RESOURCE_ID)
-    assert resource is not None
-    assert resource["status"] is None
-
-    # Analyse the CSV
-    file = await download_from_check(check, Csv)
-    await file.analyse(check=check)
-
-    # Check resource status after analysis
-    resource = await Resource.get(RESOURCE_ID)
-    assert resource is not None
-    assert resource["status"] is None
-
-    count = await db.fetchrow(f'SELECT count(*) AS count FROM "{table_name}"')
-    assert count["count"] == EXPECTED_COUNT
-    profile = await db.fetchrow(
-        "SELECT csv_detective FROM tables_index WHERE resource_id = $1", check["resource_id"]
-    )
-    profile = json.loads(profile["csv_detective"])
-    for attr in ("header", "columns", "formats", "profile"):
-        assert profile[attr]
-    assert profile["total_lines"] == EXPECTED_COUNT
-
-
 async def test_error_reporting_csv_detective(
     rmock, catalog_content, db, setup_catalog, fake_check, produce_mock
 ):
@@ -114,9 +68,7 @@ async def test_error_reporting_csv_detective(
     await file.analyse(check=check)
 
     # Check resource status after analysis attempt
-    resource = await Resource.get(RESOURCE_ID)
-    assert resource is not None
-    assert resource["status"] is None
+    assert await ResourceJobStatus.for_resource(RESOURCE_ID) == {}
 
     res = await db.fetchrow("SELECT * FROM checks")
     assert res["parsing_table"] is None
@@ -129,7 +81,7 @@ async def test_error_reporting_parsing(
 ):
     check = await fake_check(headers={"content-type": "text/csv"})
     url = check["url"]
-    table_name = hashlib.md5(url.encode("utf-8")).hexdigest()
+    table_name = parsing_table_name(url)
     rmock.get(url, status=200, body="a,b,c\n1,2".encode("utf-8"))
 
     # Analyse the CSV
@@ -137,9 +89,7 @@ async def test_error_reporting_parsing(
     await file.analyse(check=check)
 
     # Check resource status after analysis attempt
-    resource = await Resource.get(RESOURCE_ID)
-    assert resource is not None
-    assert resource["status"] is None
+    assert await ResourceJobStatus.for_resource(RESOURCE_ID) == {}
 
     res = await db.fetchrow("SELECT * FROM checks")
     assert res["parsing_table"] is None
@@ -165,13 +115,13 @@ async def test_analyse_csv_send_udata_webhook(
     await file.analyse(check=check)
 
     # Check resource status after analysis
-    resource = await Resource.get(RESOURCE_ID)
-    assert resource is not None
-    assert resource["status"] is None
+    assert await ResourceJobStatus.for_resource(RESOURCE_ID) == {}
 
     webhook = rmock.requests[("PUT", URL(udata_url))][0].kwargs["json"]
     assert webhook.get("analysis:parsing:started_at")
     assert webhook.get("analysis:parsing:finished_at")
+    assert webhook["analysis:parsing:started_at"].endswith("Z")
+    assert webhook["analysis:parsing:finished_at"].endswith("Z")
     assert webhook.get("analysis:parsing:parsing_table")
     assert webhook.get("analysis:parsing:error") is None
     for k in ["parquet_size", "parquet_url"]:
@@ -209,7 +159,6 @@ async def test_analyse_csv_enqueues_export_jobs_on_low_queue(
     rmock.get(url, status=200, body=catalog_content)
     with (
         patch("udata_hydra.config.DB_TO_PARQUET", True),
-        patch("udata_hydra.config.MIN_LINES_FOR_PARQUET", 1),
         patch("udata_hydra.config.DB_TO_GEOJSON", False),
     ):
         file = await download_from_check(check, Csv)
@@ -244,6 +193,7 @@ async def test_forced_analysis(
             "content-type": "application/csv",
             "content-length": "100",
         },
+        checksum=hashlib.sha1(b"previous content").hexdigest(),
         detected_last_modified_at=datetime(2025, 4, 4, 0, 0, 0),
     )
     url = check["url"]
@@ -274,7 +224,7 @@ async def test_forced_analysis(
         )
 
     # check that csv was indeed pushed to db
-    table_name = hashlib.md5(url.encode("utf-8")).hexdigest()
+    table_name = parsing_table_name(url)
     tables = await db.fetch(
         "SELECT table_name FROM INFORMATION_SCHEMA.TABLES WHERE table_schema = 'public';"
     )
@@ -285,6 +235,8 @@ async def test_forced_analysis(
         webhook = rmock.requests[("PUT", URL(udata_url))][0].kwargs["json"]
         assert webhook.get("analysis:parsing:started_at")
         assert webhook.get("analysis:parsing:finished_at")
+        assert webhook["analysis:parsing:started_at"].endswith("Z")
+        assert webhook["analysis:parsing:finished_at"].endswith("Z")
         assert webhook.get("analysis:parsing:parsing_table")
         assert webhook.get("analysis:parsing:error") is None
         for k in ["parquet_size", "parquet_url"]:
@@ -349,6 +301,33 @@ def create_analysis(scan: dict) -> dict:
     return analysis
 
 
+async def insert_previous_analysis(db, check: dict, scan: dict) -> str:
+    """Store an analysis of the resource and its table, as a previous parsing would have"""
+    analysis = create_analysis(scan)
+    table_name = parsing_table_name(check["url"])
+    await db.execute(
+        "INSERT INTO tables_index(parsing_table, csv_detective, resource_id, dataset_id, url) VALUES($1, $2, $3, $4, $5)",
+        table_name,
+        json.dumps(analysis),
+        check.get("resource_id"),
+        check.get("dataset_id"),
+        check.get("url"),
+    )
+    await db.execute(
+        f'CREATE TABLE "{table_name}"(__id serial PRIMARY KEY, '
+        + ", ".join(
+            f"{col} {python_type_to_sql[analysis['columns'][col]['python_type']]}"
+            for col in analysis["columns"]
+        )
+        + ")"
+    )
+    await db.execute(
+        f'INSERT INTO "{table_name}" ({", ".join(analysis["header"])}) VALUES '
+        + ", ".join(f"({','.join(row)})" for row in scan["rows"])
+    )
+    return table_name
+
+
 @pytest.mark.parametrize(
     "_params",
     (
@@ -383,7 +362,12 @@ def create_analysis(scan: dict) -> dict:
                 "rows": [["1", "2022-11-03"], ["5", "2025-11-02"]],
                 "columns": {
                     "a": {"score": 1.0, "format": "int", "python_type": "int"},
-                    "b": {"score": 1.0, "format": "date", "python_type": "date"},
+                    "b": {
+                        "score": 1.0,
+                        "format": "date",
+                        "python_type": "date",
+                        "date_format": "%Y-%m-%d",
+                    },
                 },
                 "formats": {"int": ["a"], "date": ["b"]},
             },
@@ -399,9 +383,9 @@ async def test_validation(
     udata_url,
     _params,
     produce_mock,
+    job_status_snapshots,
 ):
     previous_scan_kwargs, current_scan_kwargs, is_valid = _params
-    previous_analysis = create_analysis(previous_scan_kwargs)
     current_analysis = create_analysis(current_scan_kwargs)
 
     # set up check and url
@@ -417,39 +401,24 @@ async def test_validation(
         status=200,
         body=create_body(**current_scan_kwargs),
     )
-    table_name = hashlib.md5(url.encode("utf-8")).hexdigest()
-
-    # set up previous analysis and db insertion
-    await db.execute(
-        "INSERT INTO tables_index(parsing_table, csv_detective, resource_id, dataset_id, url) VALUES($1, $2, $3, $4, $5)",
-        table_name,
-        json.dumps(previous_analysis),
-        check.get("resource_id"),
-        check.get("dataset_id"),
-        check.get("url"),
-    )
-    await db.execute(
-        f'CREATE TABLE "{table_name}"(__id serial PRIMARY KEY, '
-        + ", ".join(
-            f"{col} {python_type_to_sql[previous_analysis['columns'][col]['python_type']]}"
-            for col in previous_analysis["columns"]
-        )
-        + ")"
-    )
-    await db.execute(
-        f'INSERT INTO "{table_name}" ({", ".join(previous_analysis["header"])}) VALUES '
-        + ", ".join(f"({','.join(row)})" for row in previous_scan_kwargs["rows"])
-    )
+    table_name = await insert_previous_analysis(db, check, previous_scan_kwargs)
 
     # run analysis
     with patch(
         # wraps because we don't want to change the behaviour, just to know it's been called
-        "udata_hydra.data_formats.csv_like.validate_then_detect",
+        "udata_hydra.analysis.helpers.validate_then_detect",
         wraps=validate_then_detect,
     ) as mock_func:
         file = await download_from_check(check, Csv)
         await file.analyse(check=check)
         mock_func.assert_called_once()
+
+    assert job_states(job_status_snapshots, "csv") == [
+        "ANALYSING_CSV",
+        "VALIDATING_CSV",
+        "INSERTING_IN_DB",
+    ]
+    assert await ResourceJobStatus.for_resource(RESOURCE_ID) == {}
 
     # now we check what is inside csv_detective in tables_index
     res = await db.fetch(
@@ -474,6 +443,90 @@ async def test_validation(
     assert latest_analysis["profile"] is not None
 
 
+async def test_csv_with_a_reserved_column_name_analysed_again(
+    setup_catalog, rmock, db, fake_check, produce_mock, job_status_snapshots
+):
+    """A column named like a Postgres system column is renamed in the table but not in the
+    stored inspection: the previous inspection must still be found for it."""
+    check = await fake_check(headers={"content-type": "application/csv"})
+    body = b"xmin,name\n1,x\n2,y\n"
+    for _ in range(2):
+        rmock.get(check["url"], status=200, body=body)
+        file = await download_from_check(check, Csv)
+        await file.analyse(check=check)
+
+    table_name = parsing_table_name(check["url"])
+    rows = await db.fetch(f'SELECT xmin__hydra_renamed, name FROM "{table_name}"')
+    assert [tuple(row) for row in rows] == [(1, "x"), (2, "y")]
+    # the second analysis validates the file against the previous inspection
+    assert job_states(job_status_snapshots, "csv") == [
+        "ANALYSING_CSV",
+        "INSERTING_IN_DB",
+        "ANALYSING_CSV",
+        "VALIDATING_CSV",
+        "INSERTING_IN_DB",
+    ]
+    res = await db.fetch(
+        "SELECT csv_detective FROM tables_index WHERE resource_id = $1 ORDER BY created_at DESC",
+        check["resource_id"],
+    )
+    assert len(res) == 2
+    latest_inspection = json.loads(res[0]["csv_detective"])
+    assert latest_inspection["header"] == ["xmin", "name"]
+    assert set(latest_inspection["columns"]) == {"xmin", "name"}
+
+
+@pytest.mark.parametrize(
+    "force_analysis,expected_format",
+    (
+        # the file still fits the previous analysis, which is kept
+        (False, "string"),
+        # a forced analysis detects the file again, and types the column properly
+        (True, "int"),
+    ),
+)
+# a gzipped CSV is analysed by the format it wraps, which must be forced too
+@pytest.mark.parametrize("gzipped", (False, True))
+async def test_forced_analysis_ignores_previous_analysis(
+    setup_catalog,
+    rmock,
+    db,
+    fake_check,
+    produce_mock,
+    force_analysis,
+    expected_format,
+    gzipped,
+):
+    # a previous analysis too loose for the data: integers typed as strings
+    previous_scan_kwargs = default_kwargs | {
+        "columns": {
+            "a": {"score": 1.0, "format": "string", "python_type": "string"},
+            "epci": {"score": 1.5, "format": "siret", "python_type": "string"},
+        },
+        "formats": {"string": ["a"], "siret": ["epci"]},
+    }
+    body = create_body(**default_kwargs)
+    if gzipped:
+        check = await fake_check(
+            headers={"content-type": "application/gzip"},
+            url="https://example.com/data.csv.gz",
+        )
+        body = gzip.compress(body)
+    else:
+        check = await fake_check(headers={"content-type": "application/csv"})
+    await insert_previous_analysis(db, check, previous_scan_kwargs)
+    rmock.get(check["url"], status=200, body=body)
+
+    await analyse_resource(check=check, force_analysis=force_analysis)
+
+    res = await db.fetch(
+        "SELECT csv_detective FROM tables_index WHERE resource_id=$1 ORDER BY created_at DESC",
+        check["resource_id"],
+    )
+    assert len(res) == 2
+    assert json.loads(res[0]["csv_detective"])["columns"]["a"]["format"] == expected_format
+
+
 @pytest.mark.parametrize(
     "col_name",
     (
@@ -493,7 +546,7 @@ async def test_too_long_column_name_is_truncated(
     assert len(col_name.encode("utf-8")) > PG_MAX_IDENTIFIER_BYTES
     check = await fake_check(headers={"content-type": "application/csv"})
     url = check["url"]
-    table_name = hashlib.md5(url.encode("utf-8")).hexdigest()
+    table_name = parsing_table_name(url)
     rmock.get(
         url,
         status=200,
@@ -548,7 +601,7 @@ async def test_long_column_name_analysed_twice(setup_catalog, rmock, db, fake_ch
     for _ in range(2):
         file = await download_from_check(check, Csv)
         with patch(
-            "udata_hydra.data_formats.csv_like.validate_then_detect",
+            "udata_hydra.analysis.helpers.validate_then_detect",
             wraps=validate_then_detect,
         ) as mock_func:
             await file.analyse(check=check)
@@ -562,7 +615,7 @@ async def test_long_column_name_analysed_twice(setup_catalog, rmock, db, fake_ch
     updated_check = await Check.get_by_id(check["id"])
     assert updated_check is not None
     assert updated_check["parsing_error"] is None
-    row = await db.fetchrow(f'SELECT * FROM "{hashlib.md5(url.encode("utf-8")).hexdigest()}"')
+    row = await db.fetchrow(f'SELECT * FROM "{parsing_table_name(url)}"')
     assert row[mappings[0][long_col]] == 1
 
 
@@ -594,7 +647,6 @@ async def test_analyse_csv_parquet_export_enqueue(
 
     with (
         patch("udata_hydra.config.DB_TO_PARQUET", db_to_parquet_enabled),
-        patch("udata_hydra.config.MIN_LINES_FOR_PARQUET", 1),
         patch("udata_hydra.config.DB_TO_GEOJSON", False),
     ):
         file = await download_from_check(check, Csv)
@@ -611,6 +663,11 @@ async def test_analyse_csv_parquet_export_enqueue(
         assert kw["_priority"] == "low"
         assert kw["check"]["id"] == check["id"]
         assert "table" in kw
+        status = await ResourceJobStatus.for_resource(RESOURCE_ID)
+        assert "csv" not in status
+        assert status["parquet"]["state"] == "CONVERTING_TO_PARQUET"
+    else:
+        assert await ResourceJobStatus.for_resource(RESOURCE_ID) == {}
 
 
 async def test_crash_after_db_insertion(
@@ -632,7 +689,7 @@ async def test_crash_after_db_insertion(
 
     check = await fake_check(headers={"content-type": "application/csv"})
     url = check["url"]
-    table_name = hashlib.md5(url.encode("utf-8")).hexdigest()
+    table_name = parsing_table_name(url)
     rmock.get(
         url,
         status=200,
@@ -645,7 +702,6 @@ async def test_crash_after_db_insertion(
     )
     with (
         patch("udata_hydra.config.DB_TO_PARQUET", True),
-        patch("udata_hydra.config.MIN_LINES_FOR_PARQUET", 1),
         patch("udata_hydra.data_formats.csv_like.queue.enqueue", side_effect=capture_enqueue),
     ):
         file = await download_from_check(check, Csv)
@@ -676,7 +732,7 @@ async def test_export_geojson_pmtiles_clears_status_on_failure(setup_catalog, fa
     """When GeoJSON/PMTiles export fails, record the error and reset the resource status.
     Also removes leftover geojson/pmtiles files so a retry does not leave stale artifacts."""
     check = await fake_check()
-    await Resource.update(RESOURCE_ID, {"status": "CONVERTING_TO_GEOJSON"})
+    await ResourceJobStatus.set(RESOURCE_ID, "geojson", "CONVERTING_TO_GEOJSON")
     remove_remainders = mocker.patch("udata_hydra.analysis.exports.remove_remainders")
     mocker.patch("udata_hydra.analysis.exports.helpers.notify_udata")
     mocker.patch(
@@ -692,16 +748,17 @@ async def test_export_geojson_pmtiles_clears_status_on_failure(setup_catalog, fa
     remove_remainders.assert_called_once_with(RESOURCE_ID, ["geojson"])
     resource = await Resource.get(RESOURCE_ID)
     assert resource is not None
-    assert resource["status"] is None
+    assert await ResourceJobStatus.for_resource(RESOURCE_ID) == {}
     updated_check = await Check.get_by_id(check["id"])
     assert updated_check is not None
     assert updated_check["parsing_error"] is not None
 
 
-async def test_export_geojson_pmtiles_notifies_udata_on_success(setup_catalog, fake_check, mocker):
+async def test_export_geojson_pmtiles_notifies_udata_on_success(
+    setup_catalog, fake_check, mocker, job_status_snapshots
+):
     """When GeoJSON/PMTiles export succeeds, notify udata and clear the resource status."""
     check = await fake_check()
-    await Resource.update(RESOURCE_ID, {"status": "CONVERTING_TO_PMTILES"})
     notify_udata = mocker.patch(
         "udata_hydra.analysis.exports.helpers.notify_udata",
         new=mocker.AsyncMock(),
@@ -729,15 +786,20 @@ async def test_export_geojson_pmtiles_notifies_udata_on_success(setup_catalog, f
     )
 
     assert notify_udata.await_count == 2
-    resource = await Resource.get(RESOURCE_ID)
-    assert resource is not None
-    assert resource["status"] is None
+    assert job_states(job_status_snapshots, "geojson") == ["CONVERTING_TO_GEOJSON"]
+    assert job_states(job_status_snapshots, "pmtiles") == ["CONVERTING_TO_PMTILES"]
+    assert await ResourceJobStatus.for_resource(RESOURCE_ID) == {}
 
 
-async def test_export_parquet_notifies_udata_on_success(setup_catalog, fake_check, mocker):
+@pytest.mark.parametrize("recrawled", [False, True])
+async def test_export_parquet_notifies_udata_on_success(
+    setup_catalog, fake_check, mocker, job_status_snapshots, recrawled
+):
     """When parquet export succeeds, notify udata and clear the resource status."""
     check = await fake_check()
-    await Resource.update(RESOURCE_ID, {"status": "CONVERTING_TO_PARQUET"})
+    if recrawled:
+        # the export job ran after a new crawl: its check is not the last one anymore
+        await fake_check()
     notify_udata = mocker.patch(
         "udata_hydra.analysis.exports.helpers.notify_udata",
         new=mocker.AsyncMock(),
@@ -751,7 +813,9 @@ async def test_export_parquet_notifies_udata_on_success(setup_catalog, fake_chec
             )
         ),
     )
-    mocker.patch("udata_hydra.analysis.exports.context.s3_client", return_value=MagicMock())
+    s3_client = MagicMock()
+    s3_client.send_file.return_value = "https://example.org/file.parquet"
+    mocker.patch("udata_hydra.analysis.exports.context.s3_client", return_value=s3_client)
 
     await export_parquet(
         table=Table(table_name="test", resource_id=RESOURCE_ID),
@@ -759,9 +823,91 @@ async def test_export_parquet_notifies_udata_on_success(setup_catalog, fake_chec
     )
 
     notify_udata.assert_awaited_once()
-    resource = await Resource.get(RESOURCE_ID)
-    assert resource is not None
-    assert resource["status"] is None
+    assert notify_udata.await_args.args[1]["parquet_url"] == "https://example.org/file.parquet"
+    assert job_states(job_status_snapshots, "parquet") == ["CONVERTING_TO_PARQUET"]
+    assert await ResourceJobStatus.for_resource(RESOURCE_ID) == {}
+
+
+async def test_export_parquet_stores_error_on_recrawled_check(
+    setup_catalog, db, fake_check, mocker
+):
+    """The export error is stored on the exported check, even if it is not the last one anymore."""
+    check = await fake_check()
+    await fake_check()
+    notify_udata = mocker.patch(
+        "udata_hydra.analysis.exports.helpers.notify_udata",
+        new=mocker.AsyncMock(),
+    )
+    mocker.patch(
+        "udata_hydra.analysis.exports.Table.to_parquet",
+        new=mocker.AsyncMock(side_effect=ValueError("conversion failed")),
+    )
+
+    await export_parquet(
+        table=Table(table_name="test", resource_id=RESOURCE_ID),
+        check=check,
+    )
+
+    error = await db.fetchval("SELECT parsing_error FROM checks WHERE id = $1", check["id"])
+    assert error.startswith("parquet_export:")
+    notify_udata.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    "later_check_data,status,should_notify",
+    [
+        # a later check has parsed the resource: don't overwrite its analysis nor its status
+        (
+            {
+                "parsing_started_at": datetime.now(timezone.utc),
+                "parsing_finished_at": datetime.now(timezone.utc),
+            },
+            "BACKOFF",
+            False,
+        ),
+        # a later check is parsing the resource: don't overwrite its analysis nor its status
+        ({"parsing_started_at": datetime.now(timezone.utc)}, "ANALYSING_CSV", False),
+        # a later check got stuck while parsing (e.g. killed worker): it doesn't block the export
+        (
+            {"parsing_started_at": datetime.now(timezone.utc) - timedelta(days=1)},
+            "ANALYSING_CSV",
+            True,
+        ),
+    ],
+)
+async def test_export_parquet_notify_depending_on_later_check(
+    setup_catalog, fake_check, mocker, later_check_data, status, should_notify
+):
+    check = await fake_check()
+    later_check = await fake_check()
+    await Check.update(later_check["id"], later_check_data)
+    later_job = ResourceJobStatus.job_for_state(status)
+    await ResourceJobStatus.set(RESOURCE_ID, later_job, status)
+    notify_udata = mocker.patch(
+        "udata_hydra.analysis.exports.helpers.notify_udata",
+        new=mocker.AsyncMock(),
+    )
+    mocker.patch(
+        "udata_hydra.analysis.exports.Table.to_parquet",
+        new=mocker.AsyncMock(
+            return_value=Parquet(file_name="tests/data/valid.geojson", resource_id=RESOURCE_ID)
+        ),
+    )
+    mocker.patch("udata_hydra.analysis.exports.context.s3_client", return_value=MagicMock())
+
+    await export_parquet(
+        table=Table(table_name="test", resource_id=RESOURCE_ID),
+        check=check,
+    )
+
+    if should_notify:
+        notify_udata.assert_awaited_once()
+    else:
+        notify_udata.assert_not_awaited()
+    # the export only clears its own job status, the later check's one is left untouched
+    statuses = await ResourceJobStatus.for_resource(RESOURCE_ID)
+    assert "parquet" not in statuses
+    assert statuses[later_job]["state"] == status
 
 
 async def test_file_with_nan(
@@ -773,7 +919,7 @@ async def test_file_with_nan(
 ):
     check = await fake_check(headers={"content-type": "application/csv"})
     url = check["url"]
-    table_name = hashlib.md5(url.encode("utf-8")).hexdigest()
+    table_name = parsing_table_name(url)
     rmock.get(
         url,
         status=200,

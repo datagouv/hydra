@@ -1,42 +1,29 @@
 import json
-import logging
 
 from asyncpg import Record
-from asyncpg.exceptions import UndefinedTableError
 from csv_detective.utils import sanitize_for_json
 
 from udata_hydra import context
 from udata_hydra.utils import ParseException
-
-log = logging.getLogger("udata-hydra")
 
 
 async def get_previous_inspection(resource_id: str) -> dict | None:
     db = await context.pool("csv")
     q = (
         "SELECT parsing_table, csv_detective FROM tables_index "
-        f"WHERE resource_id='{resource_id}' ORDER BY created_at DESC LIMIT 1"
+        f"WHERE resource_id='{resource_id}' AND deleted_at IS NULL "
+        "ORDER BY created_at DESC LIMIT 1"
     )
     res = await db.fetch(q)
     if not res:
         return None
     inspection = json.loads(res[0]["csv_detective"])
-    # make sure the table is still there and holds data, otherwise a full analysis is needed
-    try:
-        rows = await db.fetch(f'SELECT 1 FROM "{res[0]["parsing_table"]}" LIMIT 1')
-    except UndefinedTableError:
-        log.error(f"Could not find table {res[0]['parsing_table']} for resource {resource_id}")
+    # the csv_detective column is JSONB: it reorders the keys of `columns`,
+    # but keeps the order of the `header` array, which is the order of the file
+    if set(inspection["header"]) != set(inspection["columns"]):
+        # older csv-detective versions read the header from the raw text, not from the parsed table
         return None
-    if len(rows) == 0:
-        return None
-    # the csv_detective column is JSONB, so `columns` keys come back in an arbitrary order.
-    # `header` is a JSON array, which does keep its order, and it holds the source names —
-    # unlike the table columns, which may have been renamed to fit Postgres' identifiers.
-    header: list[str] = inspection.get("header") or []
-    if sorted(header) != sorted(inspection["columns"]):
-        log.error(f"header/columns mismatch for resource {resource_id}, forcing a full analysis")
-        return None
-    inspection["columns"] = {col: inspection["columns"][col] for col in header}
+    inspection["columns"] = {col: inspection["columns"][col] for col in inspection["header"]}
     return inspection
 
 

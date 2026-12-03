@@ -3,9 +3,8 @@ NB: we can't use pytest-aiohttp helpers because
 it will interfere with the rest of our async code
 """
 
-import hashlib
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 
 import pytest
 from aiohttp import RequestInfo
@@ -13,6 +12,7 @@ from aiohttp.client_exceptions import ClientError, ClientResponseError
 from yarl import URL
 
 from tests.conftest import DATASET_ID, RESOURCE_ID, RESOURCE_URL
+from udata_hydra.db import parsing_table_name
 from udata_hydra.db.resource import Resource
 
 pytestmark = pytest.mark.asyncio
@@ -29,7 +29,15 @@ pytestmark = pytest.mark.asyncio
     ],
 )
 async def test_get_latest_check(setup_catalog, client, query, expected, fake_check):
-    await fake_check(parsing_table=True, parquet_url=True)
+    await fake_check(
+        parsing_table=True,
+        parquet_url=True,
+        checksum="abc123",
+        filesize=1024,
+        mime_type="text/csv",
+        analysis_error="Too large",
+        detected_last_modified_at=datetime(2025, 4, 4, tzinfo=timezone.utc),
+    )
 
     resp = await client.get(f"/api/checks/latest?{query}")
     assert resp.status == expected
@@ -57,13 +65,18 @@ async def test_get_latest_check(setup_catalog, client, query, expected, fake_che
         "parsing_error": None,
         "parsing_finished_at": None,
         "parsing_started_at": None,
-        "parsing_table": hashlib.md5(url.encode("utf-8")).hexdigest(),
+        "parsing_table": parsing_table_name(url),
         "parquet_url": "https://example.org/file.parquet",
         "parquet_size": 2048,
         "pmtiles_url": None,
         "pmtiles_size": None,
         "geojson_url": None,
         "geojson_size": None,
+        "detected_last_modified_at": "2025-04-04T00:00:00Z",
+        "analysis_error": "Too large",
+        "checksum": "abc123",
+        "filesize": 1024,
+        "mime_type": "text/csv",
     }
 
     # Test deleted resource
@@ -127,6 +140,42 @@ async def test_api_get_checks_aggregate(setup_catalog, client, query, value_temp
     for i in range(len(data)):
         assert data[i]["value"] == value_template.format(i)
         assert data[i]["count"] == occurences[i]
+
+
+async def test_api_get_checks_aggregate_on_non_text_column(setup_catalog, client, fake_check):
+    # group_by accepts any column of the checks table, including non-text ones
+    # (status is INT, filesize BIGINT, timeout BOOLEAN): the grouped value is
+    # always serialized as a string.
+    for _ in range(3):
+        await fake_check(created_at=datetime.now(), status=200)
+    await fake_check(created_at=datetime.now(), status=500)
+
+    resp = await client.get("/api/checks/aggregate?group_by=status&created_at=today")
+    assert resp.status == 200
+    data: list = await resp.json()
+    assert data == [
+        {"value": "200", "count": 3},
+        {"value": "500", "count": 1},
+    ]
+
+
+async def test_api_get_checks_aggregate_with_null_group(setup_catalog, client, fake_check):
+    # A check whose headers lack the grouped key produces a NULL group, which is
+    # serialized as null instead of making the whole endpoint fail.
+    created_at = datetime(2024, 9, 5, 10, 0, 0)
+    for _ in range(2):
+        await fake_check(created_at=created_at, headers={"content-type": "application/json"})
+    await fake_check(created_at=created_at, headers={"x-do": "you"})
+
+    resp = await client.get(
+        "/api/checks/aggregate?group_by=headers->>'content-type'&created_at=2024-09-05"
+    )
+    assert resp.status == 200
+    data: list = await resp.json()
+    assert data == [
+        {"value": "application/json", "count": 2},
+        {"value": None, "count": 1},
+    ]
 
 
 async def test_create_check_wrongly(
@@ -236,6 +285,7 @@ async def test_create_check(
     webhook = rmock.requests[("PUT", URL(udata_url))][0].kwargs["json"]
     assert webhook.get("check:date")
     datetime.fromisoformat(webhook["check:date"])
+    assert webhook["check:date"].endswith("Z")
     if resource_exception or resource_status == 500:
         if resource_status == 429:
             # In the case of a 429 status code, the error is on the crawler side and we can't give an availability status.

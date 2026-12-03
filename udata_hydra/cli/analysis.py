@@ -1,4 +1,3 @@
-import hashlib
 import json
 import uuid
 from pathlib import Path
@@ -14,12 +13,14 @@ from udata_hydra.cli.common import _find_check, _make_async_wrapper, cli, connec
 from udata_hydra.data_formats import (
     CsvLike,
     Geojson,
+    Gz,
     Ogc,
     Parquet,
 )
 from udata_hydra.data_formats.csv_like.to_geojson import csv_to_geojson
 from udata_hydra.data_formats.detect import detect_data_format_from_check_or_catalog
 from udata_hydra.data_formats.geojson.to_pmtiles import geojson_to_pmtiles
+from udata_hydra.db import parsing_table_name
 from udata_hydra.db.check import Check
 from udata_hydra.db.resource import Resource
 
@@ -30,7 +31,7 @@ async def _analyse_resource_cli(resource_id: str):
     if not check:
         log.error("Could not find a check linked to the specified resource ID")
         return
-    await analyse_resource(check=dict(check), last_check=None, force_analysis=True)
+    await analyse_resource(check=dict(check), force_analysis=True)
 
 
 @cli.command(name="analyse-resource")
@@ -71,7 +72,7 @@ async def _analyse_csv_cli(
 
     try:
         data_format = await detect_data_format_from_check_or_catalog(check)
-        if data_format is None or not issubclass(data_format, CsvLike):
+        if data_format is None or not (data_format is Gz or issubclass(data_format, CsvLike)):
             log.error("File does not look like csv-like, aborting")
             return
         try:
@@ -79,7 +80,7 @@ async def _analyse_csv_cli(
         except Exception as e:
             log.warning(f"Failed download resource from  {url}: {e}")
             return
-        await file.analyse(check=check, debug_insert=debug_insert)
+        await file.analyse(check=check, debug_insert=debug_insert, force_analysis=True)
         log.info("CSV analysis completed")
     finally:
         if url and tmp_resource_id:
@@ -87,7 +88,7 @@ async def _analyse_csv_cli(
             try:
                 # Clean up CSV database tables
                 csv_pool = await connection(db_name="csv")
-                table_hash = hashlib.md5(url.encode()).hexdigest()
+                table_hash = parsing_table_name(url)
 
                 await csv_pool.execute(f'DROP TABLE IF EXISTS "{table_hash}"')
                 await csv_pool.execute(
@@ -135,10 +136,10 @@ async def _analyse_geojson_cli(
     if not check:
         return
     data_format = await detect_data_format_from_check_or_catalog(check)
-    if data_format != Geojson:
+    if data_format not in (Geojson, Gz):
         log.error("File does not look like geojson, aborting")
         return
-    file = await helpers.download_from_check(check, Geojson)
+    file = await helpers.download_from_check(check, data_format)
     await file.analyse(check=check)
 
 
