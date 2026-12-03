@@ -3,8 +3,6 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
 from asyncpg import Record
-from csv_detective import routine as csv_detective_routine
-from csv_detective import validate_then_detect
 
 from udata_hydra import config
 from udata_hydra.analysis import helpers
@@ -33,32 +31,22 @@ log = logging.getLogger("udata-hydra")
 class CsvLike(DataFormat):
     further_analysis = True
 
-    async def inspect(self) -> dict:
+    async def inspect(self, force_analysis: bool = False) -> dict:
+        # an analysis is forced when the previous one looks wrong: validating the file against it
+        # would keep it as long as the data still fits, e.g. a column of dates typed as strings
         previous_inspection: dict | None = (
             await get_previous_inspection(resource_id=self.resource_id)
-            if self.resource_id
+            if self.resource_id and not force_analysis
             else None
         )
-        if previous_inspection:
-            if self.resource_id:
-                await ResourceJobStatus.set(self.resource_id, "csv", "VALIDATING_CSV")
-            self.inspection = validate_then_detect(  # ty: ignore[invalid-assignment]
-                file_path=self.path.as_posix(),
-                previous_analysis=previous_inspection,
-                output_profile=True,
-                num_rows=-1,
-                save_results=False,
-            )
-        else:
-            self.inspection = csv_detective_routine(  # ty: ignore[invalid-assignment]
-                file_path=self.path.as_posix(),
-                output_profile=True,
-                num_rows=-1,
-                save_results=False,
-            )
+        if previous_inspection and self.resource_id:
+            await ResourceJobStatus.set(self.resource_id, "csv", "VALIDATING_CSV")
+        self.inspection = helpers.run_csv_detective(self, previous_inspection)
         return self.inspection
 
-    async def analyse(self, check: dict, debug_insert: bool = False) -> None:
+    async def analyse(
+        self, check: dict, debug_insert: bool = False, force_analysis: bool = False
+    ) -> None:
         """Launch csv analysis from a check or an URL (debug), using previously downloaded file if any"""
         if not config.CSV_ANALYSIS:
             log.debug("CSV_ANALYSIS turned off, skipping.")
@@ -83,7 +71,7 @@ class CsvLike(DataFormat):
             )  # type: ignore[assignment]
             # Launch csv-detective against given file
             try:
-                await self.inspect()
+                await self.inspect(force_analysis=force_analysis)
             except Exception as e:
                 raise ParseException(
                     message=str(e),

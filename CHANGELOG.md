@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.14.5 (2026-12-02)
+
+- feat: analyse the parquet files of producers with csv-detective and export them again, like a CSV ([#517](https://github.com/datagouv/hydra/pull/517))
+- feat(ogc): raise limits and parse layer(s) param ([#516](https://github.com/datagouv/hydra/pull/516))
+- fix: detect a forced analysis from scratch, instead of validating the file against the previous one ([#520](https://github.com/datagouv/hydra/pull/520))
+- fix: find the previous inspection of a table whose reserved column names are renamed, instead of failing every analysis after the first one ([#518](https://github.com/datagouv/hydra/pull/518))
+- fix: keep the time of datetime columns in the parquet export, instead of truncating them to the day with date64 ([#512](https://github.com/datagouv/hydra/pull/512))
+- perf: cast dates with the format inferred by csv-detective ([#470](https://github.com/datagouv/hydra/pull/470))
+
+
 ## 2.14.4 (2026-11-23)
 
 - feat: add EXCEPTION_TIMEOUT_MULTIPLIER to the config instead of hardcoded 5 ([#511](https://github.com/datagouv/hydra/pull/511))
