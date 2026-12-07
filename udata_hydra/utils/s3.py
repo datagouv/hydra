@@ -9,7 +9,7 @@ from udata_hydra import config
 if TYPE_CHECKING:
     from udata_hydra.data_formats import DataFormat
 
-# Match datagouvfr_data_pipelines S3 defaults for slow networks / large uploads.
+# Match datagouv-dags S3 defaults for slow networks / large uploads.
 _DEFAULT_BOTO_CONFIG = {"connect_timeout": 3600, "read_timeout": 3600}
 
 
