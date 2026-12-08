@@ -87,6 +87,8 @@ line-length = 100
 [tool.setuptools_scm]
 version_scheme = "guess-next-dev"
 local_scheme = "no-local-version"
+version_file = "udata_hydra/_version.py"
+version_file_template = "__version__ = \"{version}\"\n__commit__ = \"{scm_version.node}\"\n"
 
 # Provisional: drop when sentry-sdk requires a patched urllib3 lower bound (GHSA-mf9v-mfxr-j63j).
 [tool.uv]
