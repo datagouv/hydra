@@ -142,6 +142,3 @@ tests/data/.*
 
 # vscode/codium
 .vscode/
-
-# cursor
-.cursor/
