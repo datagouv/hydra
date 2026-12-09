@@ -1,3 +1,5 @@
+import csv
+
 import nest_asyncio2 as nest_asyncio
 import pytest
 
@@ -43,6 +45,60 @@ async def test_load_catalog_harvest_modified_at_has_changed(
 
     expected_date = datetime(2025, 3, 14, 15, 49, 16, 876000, tzinfo=timezone.utc)
     assert res[0]["harvest_modified_at"] == expected_date
+
+
+async def _deleted_by_resource(db) -> dict[str, bool]:
+    rows = await db.fetch("SELECT resource_id, deleted FROM catalog")
+    return {str(r["resource_id"]): r["deleted"] for r in rows}
+
+
+async def test_load_catalog_failure_keeps_catalog(setup_catalog, rmock, db, mocker):
+    """A failure while reading the catalog leaves the existing catalog untouched and goes to Sentry"""
+    before = await _deleted_by_resource(db)
+    assert before[RESOURCE_ID] is False
+
+    catalog = "https://example.com/catalog"
+    rmock.get(catalog, status=200, body=b"whatever")
+    mocker.patch("udata_hydra.cli.catalog.csv.DictReader", side_effect=csv.Error("boom"))
+    capture = mocker.patch("udata_hydra.cli.catalog.sentry_sdk.capture_exception")
+    with pytest.raises(csv.Error):
+        await load_catalog(url=catalog, drop_meta=False, drop_all=False, quiet=True)
+
+    assert await _deleted_by_resource(db) == before
+    capture.assert_called_once()
+
+
+async def test_load_catalog_flags_missing_resources(setup_catalog, rmock, db, catalog_content):
+    """Resources absent from the new catalog are flagged as deleted"""
+    other_resource_id = "5d0b2b91-b21b-4120-83ef-83f818ba2452"
+    header = catalog_content.decode().splitlines()[0]
+    row = (
+        f'"601ddcfc85a59c3a45c2435c";"";"";"";"";"";"";"";"False";"{other_resource_id}";'
+        f'"https://example.com/other";"";"";"";"";"";"";"";"";"";"";"";"";""'
+    )
+    catalog = "https://example.com/catalog"
+    rmock.get(catalog, status=200, body=f"{header}\n{row}\n".encode())
+    await load_catalog(url=catalog, drop_meta=False, drop_all=False, quiet=True)
+
+    deleted = await _deleted_by_resource(db)
+    assert deleted[RESOURCE_ID] is True
+    assert deleted[other_resource_id] is False
+
+
+async def test_load_catalog_without_active_resource(
+    setup_catalog, rmock, db, catalog_content, mocker
+):
+    """A catalog without any active resource must not flag the whole catalog as deleted"""
+    before = await _deleted_by_resource(db)
+    header = catalog_content.decode().splitlines()[0]
+    catalog = "https://example.com/catalog"
+    rmock.get(catalog, status=200, body=f"{header}\n".encode())
+    capture = mocker.patch("udata_hydra.cli.catalog.sentry_sdk.capture_exception")
+    with pytest.raises(ValueError):
+        await load_catalog(url=catalog, drop_meta=False, drop_all=False, quiet=True)
+
+    assert await _deleted_by_resource(db) == before
+    capture.assert_called_once()
 
 
 async def test_insert_resource_in_catalog(rmock):
