@@ -85,22 +85,6 @@ async def test_load_catalog_flags_missing_resources(setup_catalog, rmock, db, ca
     assert deleted[other_resource_id] is False
 
 
-async def test_load_catalog_without_active_resource(
-    setup_catalog, rmock, db, catalog_content, mocker
-):
-    """A catalog without any active resource must not flag the whole catalog as deleted"""
-    before = await _deleted_by_resource(db)
-    header = catalog_content.decode().splitlines()[0]
-    catalog = "https://example.com/catalog"
-    rmock.get(catalog, status=200, body=f"{header}\n".encode())
-    capture = mocker.patch("udata_hydra.cli.catalog.sentry_sdk.capture_exception")
-    with pytest.raises(ValueError):
-        await load_catalog(url=catalog, drop_meta=False, drop_all=False, quiet=True)
-
-    assert await _deleted_by_resource(db) == before
-    capture.assert_called_once()
-
-
 async def test_insert_resource_in_catalog(rmock):
     """Test the insert_resource_into_catalog CLI command"""
     new_dataset_id = "a" * 24

@@ -90,10 +90,6 @@ async def _load_catalog(
                         row["title"],
                     )
                     seen_ids.append(row["id"])
-            if not seen_ids:
-                raise ValueError(
-                    "No active resource in the catalog, refusing to flag all as deleted"
-                )
             await conn.execute(
                 """
                 UPDATE catalog c SET deleted = TRUE
