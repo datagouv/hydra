@@ -6,6 +6,7 @@ from tempfile import NamedTemporaryFile
 
 import aiohttp
 import asyncpg
+import sentry_sdk
 import typer
 from progressist import ProgressBar
 
@@ -48,9 +49,10 @@ async def _load_catalog(
             with NamedTemporaryFile(dir=storage_path(""), delete=False) as fd:
                 await download_file(url, fd)
             log.info("Upserting resources catalog in database...")
-            # consider everything deleted, deleted will be updated when loading new catalog
             conn = await connection()
-            await conn.execute("UPDATE catalog SET deleted = TRUE")
+            # Upsert first, then flag the resources missing from the catalog as deleted:
+            # a failure midway leaves the existing catalog untouched instead of all deleted.
+            seen_ids: list[str] = []
             with open(fd.name) as fd:
                 reader = csv.DictReader(fd, delimiter=";")
                 rows = list(reader)
@@ -87,11 +89,24 @@ async def _load_catalog(
                         else None,
                         row["title"],
                     )
+                    seen_ids.append(row["id"])
+            await conn.execute(
+                """
+                UPDATE catalog c SET deleted = TRUE
+                WHERE c.deleted = FALSE
+                  AND NOT EXISTS (
+                    SELECT 1 FROM unnest($1::uuid[]) AS seen(resource_id)
+                    WHERE seen.resource_id = c.resource_id
+                  )
+                """,
+                seen_ids,
+            )
             log.info("Resources catalog successfully upserted into DB.")
             cleaned_count: int = await Resource.clean_up_statuses()
             log.info(f" {cleaned_count} stuck statuses successfully reset to idle.")
         except Exception as e:
-            raise e
+            sentry_sdk.capture_exception(e)
+            raise
         finally:
             if fd:
                 fd.close()
