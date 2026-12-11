@@ -122,6 +122,8 @@ async def parquet_to_db(
         step = "swap_tables"
         async with db.acquire() as conn:
             async with conn.transaction():
+                # Give up rather than block all new reads of the table while a long one ends
+                await conn.execute("SET LOCAL lock_timeout = '5s'")
                 await conn.execute(f'DROP TABLE IF EXISTS "{table_name}"')
                 await conn.execute(f'ALTER TABLE "{shadow_table_name}" RENAME TO "{table_name}"')
                 rows = await conn.fetch(
