@@ -5,7 +5,6 @@ from datetime import date, datetime, timedelta, timezone
 from tempfile import NamedTemporaryFile
 
 import pytest
-from slugify import slugify
 
 from tests.conftest import RESOURCE_ID
 from udata_hydra import config
@@ -192,7 +191,7 @@ async def test_csv_to_db_indexes_renamed(db, clean_db, fake_check):
     )
 
     for col in ("name", "category"):
-        expected = f"{table_name}_{slugify(col)}_idx"
+        expected = f"{table_name}_{hashlib.md5(col.encode('utf-8')).hexdigest()[:8]}_idx"
         assert expected in index_names, f"Expected index {expected} not found in {index_names}"
 
     res = list(await db.fetch(f'SELECT * FROM "{table_name}" ORDER BY name'))

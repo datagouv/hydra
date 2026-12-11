@@ -8,7 +8,6 @@ from unittest.mock import patch
 import pandas as pd
 import pyarrow.parquet as pq
 import pytest
-from slugify import slugify
 
 from tests.conftest import RESOURCE_EXCEPTION_ID, RESOURCE_ID, job_states
 from udata_hydra import config
@@ -448,7 +447,7 @@ async def test_parquet_to_db_indexes_renamed(db, clean_db, fake_check):
     )
 
     for col in ("name", "category"):
-        expected = f"{table_name}_{slugify(col)}_idx"
+        expected = f"{table_name}_{hashlib.md5(col.encode('utf-8')).hexdigest()[:8]}_idx"
         assert expected in index_names, f"Expected index {expected} not found in {index_names}"
 
     res = list(await db.fetch(f'SELECT * FROM "{table_name}" ORDER BY name'))
