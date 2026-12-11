@@ -22,6 +22,7 @@ def test_excel_reader_reads_values_like_csv_detective():
         with Reader(fp.name, inspection) as reader:
             rows = list(reader)
 
-    # openpyxl does not compute formulas: their value is None until Excel saves the file
+    # The formula cell reads as None: openpyxl can't calculate formulas, so its file holds no result.
+    # A file saved by Excel or LibreOffice also holds the result, which we would then read.
     assert rows == [[3, 2.5, None]]
     assert isinstance(rows[0][0], int)
