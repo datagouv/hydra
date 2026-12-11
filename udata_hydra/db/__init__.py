@@ -1,5 +1,6 @@
 import hashlib
 import json
+import uuid
 
 from asyncpg import Record
 
@@ -20,6 +21,15 @@ def parsing_table_name(url: str) -> str:
     """Name of the table a resource is parsed into, from its URL."""
     # `_purge_csv_tables` computes the same name in SQL, with `md5(url)`
     return hashlib.md5(url.encode("utf-8")).hexdigest()
+
+
+# Matches the names built by `new_shadow_table_name`, to purge leftover shadow tables
+SHADOW_TABLE_NAME_PATTERN = r"^[0-9a-f]{32}_s[0-9a-f]{4}$"
+
+
+def new_shadow_table_name(table_name: str) -> str:
+    """Random temporary name to load a parsing table under, before swapping it with the real one."""
+    return f"{table_name}_s{uuid.uuid4().hex[:4]}"
 
 
 def quote_ident(name: str) -> str:

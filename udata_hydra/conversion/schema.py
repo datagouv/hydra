@@ -70,7 +70,7 @@ def compute_create_table_query(
                 continue
 
             # A declaration outlives the file it was written for: a column renamed or removed upstream
-            # skips its index instead of failing the conversion, after the previous table was dropped.
+            # skips its index instead of failing every conversion, which would keep the table outdated.
             elif col_name not in table.c:
                 log.error(
                     f'Column "{col_name}" is not in the file anymore. Index for column {col_name} was not created.'
