@@ -1,6 +1,6 @@
 import json
 from pathlib import Path
-from typing import IO
+from typing import IO, TypeVar
 
 from asyncpg import Record
 from csv_detective import routine as csv_detective_routine
@@ -18,6 +18,9 @@ from udata_hydra.utils import (
     storage_path,
 )
 from udata_hydra.utils.http import format_utc_datetime
+
+# the concrete format asked for is the one returned, so callers keep its specific methods
+DataFormatT = TypeVar("DataFormatT", bound=DataFormat)
 
 
 def get_python_type(column: dict) -> str:
@@ -79,7 +82,7 @@ async def read_or_download_file(
         return tmp_file
 
 
-async def download_from_check(check: dict, data_format: type[DataFormat]) -> DataFormat:
+async def download_from_check(check: dict, data_format: type[DataFormatT]) -> DataFormatT:
     tmp_file = await read_or_download_file(
         check=check,
         filename=None,
