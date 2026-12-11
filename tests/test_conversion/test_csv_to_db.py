@@ -164,8 +164,9 @@ async def test_reserved_column_name(db, clean_db, fake_check, insert_fake_resour
     assert res["xmin__hydra_renamed"] == "test"
 
 
-async def test_csv_to_db_indexes_renamed(db, clean_db, fake_check):
+async def test_csv_to_db_indexes_renamed(db, clean_db, fake_check, insert_fake_resource):
     """Indexes created with shadow table names are renamed to the real table name."""
+    await insert_fake_resource()
     check = await fake_check()
     table_name = hashlib.md5(check["url"].encode("utf-8")).hexdigest()
 
@@ -200,8 +201,11 @@ async def test_csv_to_db_indexes_renamed(db, clean_db, fake_check):
     assert res[1]["name"] == "Bob"
 
 
-async def test_csv_to_db_transaction_rollback_on_create_failure(db, clean_db, fake_check, mocker):
+async def test_csv_to_db_transaction_rollback_on_create_failure(
+    db, clean_db, fake_check, mocker, insert_fake_resource
+):
     """When CREATE TABLE fails on the shadow table, the real table is untouched."""
+    await insert_fake_resource()
     check = await fake_check()
     table_name = hashlib.md5(check["url"].encode("utf-8")).hexdigest()
 
@@ -233,8 +237,11 @@ async def test_csv_to_db_transaction_rollback_on_create_failure(db, clean_db, fa
     await db.execute(f'DROP TABLE IF EXISTS "{table_name}"')
 
 
-async def test_csv_to_db_transaction_rollback_on_copy_failure(db, clean_db, fake_check, mocker):
+async def test_csv_to_db_transaction_rollback_on_copy_failure(
+    db, clean_db, fake_check, mocker, insert_fake_resource
+):
     """When copy_records_to_table fails, the shadow table is dropped and the real table is untouched."""
+    await insert_fake_resource()
     check = await fake_check()
     table_name = hashlib.md5(check["url"].encode("utf-8")).hexdigest()
 
@@ -273,8 +280,11 @@ async def test_csv_to_db_transaction_rollback_on_copy_failure(db, clean_db, fake
     await db.execute(f'DROP TABLE IF EXISTS "{table_name}"')
 
 
-async def test_csv_to_db_transaction_rollback_on_swap_failure(db, clean_db, fake_check):
+async def test_csv_to_db_transaction_rollback_on_swap_failure(
+    db, clean_db, fake_check, insert_fake_resource
+):
     """When the swap fails, the real table is untouched and the shadow table is dropped."""
+    await insert_fake_resource()
     check = await fake_check()
     table_name = hashlib.md5(check["url"].encode("utf-8")).hexdigest()
 
