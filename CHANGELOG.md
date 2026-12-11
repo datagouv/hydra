@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.14.6 (2026-12-11)
+
+- clean: remove entry in .gitignore ([#526](https://github.com/datagouv/hydra/pull/526))
+- docs: fix renamed repo ([#524](https://github.com/datagouv/hydra/pull/524))
+- fix: change load_catalog logic order ([#527](https://github.com/datagouv/hydra/pull/527))
+- fix(ogc): raise only ParseException on download failure
+- remove more context from raise exception
+
+
 ## 2.14.5 (2026-12-02)
 
 - feat: analyse the parquet files of producers with csv-detective and export them again, like a CSV ([#517](https://github.com/datagouv/hydra/pull/517))
