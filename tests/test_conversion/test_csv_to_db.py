@@ -271,3 +271,41 @@ async def test_csv_to_db_transaction_rollback_on_copy_failure(db, clean_db, fake
     assert res[0]["val"] == "original-data"
 
     await db.execute(f'DROP TABLE IF EXISTS "{table_name}"')
+
+
+async def test_csv_to_db_transaction_rollback_on_swap_failure(db, clean_db, fake_check):
+    """When the swap fails, the real table is untouched and the shadow table is dropped."""
+    check = await fake_check()
+    table_name = hashlib.md5(check["url"].encode("utf-8")).hexdigest()
+
+    # Simulate a previous successful import
+    await db.execute(f'CREATE TABLE "{table_name}" (__id SERIAL PRIMARY KEY, val text)')
+    await db.execute(f"INSERT INTO \"{table_name}\" (val) VALUES ('original-data')")
+    # A view depending on the real table makes its DROP (without CASCADE) fail during the swap
+    await db.execute(f'CREATE VIEW "{table_name}_view" AS SELECT * FROM "{table_name}"')
+
+    with NamedTemporaryFile(dir=storage_path("")) as fp:
+        fp.write(b"val\nnew-data")
+        fp.seek(0)
+        file = Csv(file_name=os.path.basename(fp.name), resource_id=RESOURCE_ID)
+        await file.inspect()
+        with pytest.raises(ParseException) as exc:
+            await file.to_db(check=check)
+
+        assert exc.value.step == "swap_tables"
+
+    # Old table and data must survive
+    res = await db.fetch(f'SELECT * FROM "{table_name}"')
+    assert len(res) == 1
+    assert res[0]["val"] == "original-data"
+
+    # The shadow table must have been dropped
+    shadow_tables = await db.fetch(
+        "SELECT tablename FROM pg_tables WHERE schemaname = $1 AND tablename LIKE $2",
+        config.DATABASE_SCHEMA,
+        f"{table_name}_s%",
+    )
+    assert shadow_tables == []
+
+    await db.execute(f'DROP VIEW IF EXISTS "{table_name}_view"')
+    await db.execute(f'DROP TABLE IF EXISTS "{table_name}"')
