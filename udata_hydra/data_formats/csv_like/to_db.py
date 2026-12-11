@@ -1,5 +1,4 @@
 import logging
-import uuid
 from typing import TYPE_CHECKING
 
 from csv_detective.detection.engine import engine_to_file
@@ -10,7 +9,12 @@ from udata_hydra.analysis import helpers
 from udata_hydra.analysis.tables_index import insert_tables_index_entry
 from udata_hydra.conversion.schema import compute_create_table_query
 from udata_hydra.data_formats.csv_like import CsvLike
-from udata_hydra.db import compute_insert_query, db_col_name, parsing_table_name
+from udata_hydra.db import (
+    compute_insert_query,
+    db_col_name,
+    new_shadow_table_name,
+    parsing_table_name,
+)
 from udata_hydra.db.check import Check
 from udata_hydra.db.resource_job_status import ResourceJobStatus
 from udata_hydra.utils import ParseException
@@ -63,7 +67,7 @@ async def csv_to_db(
     # build a `column_name: type` mapping and explicitely rename reserved column names
     columns = {db_col_name(c): helpers.get_python_type(v) for c, v in inspection["columns"].items()}
 
-    shadow_table_name = f"{table_name}_s{uuid.uuid4().hex[:4]}"
+    shadow_table_name = new_shadow_table_name(table_name)
     db = await context.pool("csv")
 
     step = None

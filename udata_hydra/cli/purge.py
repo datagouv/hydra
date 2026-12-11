@@ -6,6 +6,7 @@ from asyncpg import Record
 
 from udata_hydra import config
 from udata_hydra.cli.common import _make_async_wrapper, cli, connection, log
+from udata_hydra.db import SHADOW_TABLE_NAME_PATTERN
 from udata_hydra.logger import quiet_logs
 
 
@@ -179,7 +180,7 @@ async def _purge_shadow_tables(
         res: list[Record] = await conn.fetch(
             f"""SELECT tablename FROM pg_catalog.pg_tables
             WHERE schemaname = '{config.DATABASE_SCHEMA}'
-            AND tablename ~ '^[0-9a-f]{{32}}_s[0-9a-f]{{4}}$'"""
+            AND tablename ~ '{SHADOW_TABLE_NAME_PATTERN}'"""
         )
 
         if not res:
