@@ -251,7 +251,7 @@ The API serves the following endpoints:
 *Related to some status and health check:*
 - `GET` on `/api/status/crawler` to get the crawling status
 - `GET` on `/api/status/worker` to get the worker status
-- `GET` on `/api/health` to get version, Python version, environment, uptime, and enabled feature flags
+- `GET` on `/api/health` to get version, deployed commit short SHA, Python version, environment, uptime, and enabled feature flags
 
 You may want to use a helper such as [Bruno](https://www.usebruno.com/) to handle API calls, in which case all the endpoints are ready to use [here](https://github.com/datagouv/api-calls).
 More details about some endpoints are provided below with examples, but not for all of them:
@@ -540,6 +540,7 @@ $ curl -s "http://localhost:8000/api/checks/stats" | json_pp
 $ curl -s "http://localhost:8000/api/health" | json_pp
 {
    "version" : "2.12.0",
+   "commit" : "e9bd977",
    "python_version" : "3.14.0",
    "environment" : "local",
    "uptime_since" : "2026-06-09T10:00:00.123456Z",

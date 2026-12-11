@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from udata_hydra import config
+from udata_hydra.routes.status import COMMIT
 
 pytestmark = pytest.mark.asyncio
 
@@ -102,6 +103,7 @@ async def test_get_health(client) -> None:
     assert uptime_since.endswith("Z")
     assert data == {
         "version": config.APP_VERSION,
+        "commit": COMMIT,
         "python_version": platform.python_version(),
         "environment": config.ENVIRONMENT or "unknown",
         "csv_analysis": config.CSV_ANALYSIS,

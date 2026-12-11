@@ -142,3 +142,5 @@ tests/data/.*
 
 # vscode/codium
 .vscode/
+
+udata_hydra/_version.py
