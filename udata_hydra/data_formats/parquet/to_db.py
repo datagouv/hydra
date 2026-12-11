@@ -139,8 +139,8 @@ async def parquet_to_db(
         try:
             async with db.acquire() as conn:
                 await conn.execute(f'DROP TABLE IF EXISTS "{shadow_table_name}"')
-        except Exception:
-            log.warning("Failed to clean up shadow table %s", shadow_table_name)
+        except Exception as cleanup_error:
+            log.warning(f'Failed to clean up shadow table "{shadow_table_name}": {cleanup_error}')
         raise ParseException(
             message=str(e),
             step=step,
