@@ -43,11 +43,14 @@ JOB_STATUSES: dict[str, set[str]] = {
     },
 }
 
+# A status row is active unless it's only crawler=BACKOFF (expects alias `s`).
+ACTIVE_STATUS_CLAUSE = "NOT (s.job = 'crawler' AND s.state = 'BACKOFF')"
+
 # Resource is crawlable when it has no status row, or only crawler=BACKOFF.
-CRAWLABLE_CLAUSE = """NOT EXISTS (
+CRAWLABLE_CLAUSE = f"""NOT EXISTS (
     SELECT 1 FROM resource_job_status s
     WHERE s.resource_id = catalog.resource_id
-      AND NOT (s.job = 'crawler' AND s.state = 'BACKOFF')
+      AND {ACTIVE_STATUS_CLAUSE}
 )"""
 
 

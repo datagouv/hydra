@@ -5,7 +5,7 @@ from aiohttp import web
 
 from udata_hydra import config, context
 from udata_hydra.db.resource import Resource
-from udata_hydra.db.resource_job_status import ResourceJobStatus
+from udata_hydra.db.resource_job_status import ACTIVE_STATUS_CLAUSE, ResourceJobStatus
 from udata_hydra.utils.http import format_utc_datetime
 from udata_hydra.worker import QUEUES
 
@@ -56,7 +56,7 @@ async def get_crawler_status(request: web.Request) -> web.Response:
         [f"catalog.url NOT LIKE '{p}'" for p in (config.EXCLUDED_PATTERNS or [])]
         + [
             "catalog.deleted = False",
-            "NOT (s.job = 'crawler' AND s.state = 'BACKOFF')",
+            ACTIVE_STATUS_CLAUSE,
         ]
     )
     q_in_progress = f"""
