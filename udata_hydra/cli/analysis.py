@@ -501,8 +501,7 @@ async def _backfill_parquet(
                     ),
                     check=dict(check),
                     _priority="low",
-                    # set per job: the queue keeps the default timeout of its first use
-                    job_timeout=config.RQ_DEFAULT_TIMEOUT * (5 if exception else 1),
+                    _exception=bool(exception),
                 )
             except Exception:
                 await ResourceJobStatus.clear(resource_id, _BACKFILL_JOB)

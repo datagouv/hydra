@@ -1,6 +1,7 @@
 import csv
 import json
 import uuid
+from unittest.mock import MagicMock
 
 import nest_asyncio2 as nest_asyncio
 import pytest
@@ -12,6 +13,7 @@ from udata_hydra.cli.analysis import backfill_parquet_cli
 from udata_hydra.db.resource import Resource
 from udata_hydra.db.resource_exception import ResourceException
 from udata_hydra.db.resource_job_status import ResourceJobStatus
+from udata_hydra.utils.queue import enqueue as real_enqueue
 
 pytestmark = pytest.mark.asyncio
 nest_asyncio.apply()
@@ -133,7 +135,7 @@ async def test_backfill_parquet_enqueues_from_udata_extras(
     mock_enqueue.assert_called_once()
     assert mock_enqueue.call_args.args[0] is export_parquet
     assert mock_enqueue.call_args.kwargs["_priority"] == "low"
-    assert mock_enqueue.call_args.kwargs["job_timeout"] == config.RQ_DEFAULT_TIMEOUT
+    assert mock_enqueue.call_args.kwargs["_exception"] is False
     assert mock_enqueue.call_args.kwargs["check"]["id"] == check["id"]
     table = mock_enqueue.call_args.kwargs["table"]
     assert table.table_name == check["parsing_table"]
@@ -145,7 +147,11 @@ async def test_backfill_parquet_enqueues_from_udata_extras(
 async def test_backfill_parquet_gives_resource_exceptions_a_longer_timeout(
     clean_db, db, fake_check, mocker, tmp_path
 ):
-    mock_enqueue = mocker.patch("udata_hydra.utils.queue.enqueue")
+    """Goes through the real queue.enqueue, which sets job_timeout from _exception"""
+    # undo the autouse patch_enqueue, which runs the job instead of queueing it
+    mocker.patch("udata_hydra.utils.queue.enqueue", real_enqueue)
+    rq_queue = MagicMock()
+    mocker.patch("udata_hydra.utils.queue.context.queue", return_value=rq_queue)
     check = await _seed_parsed_resource(db, fake_check, "https://example.com/large.csv")
     resource_id = check["resource_id"]
     await ResourceException.insert(resource_id=resource_id)
@@ -156,7 +162,10 @@ async def test_backfill_parquet_gives_resource_exceptions_a_longer_timeout(
 
     await _backfill(catalog_file=catalog)
 
-    assert mock_enqueue.call_args.kwargs["job_timeout"] == config.RQ_DEFAULT_TIMEOUT * 5
+    rq_queue.enqueue.assert_called_once()
+    assert rq_queue.enqueue.call_args.kwargs["job_timeout"] == (
+        config.RQ_DEFAULT_TIMEOUT * config.EXCEPTION_TIMEOUT_MULTIPLIER
+    )
 
 
 async def test_backfill_parquet_enqueues_resource_in_backoff(
