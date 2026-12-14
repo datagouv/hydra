@@ -8,7 +8,10 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from tests.conftest import RESOURCE_ID
 from udata_hydra import config
+from udata_hydra.db.resource import Resource
+from udata_hydra.db.resource_job_status import ResourceJobStatus
 
 pytestmark = pytest.mark.asyncio
 
@@ -60,6 +63,27 @@ async def test_get_crawler_status(setup_catalog, client, fake_check):
     data = await resp.json()
     assert data["checks"]["needs_check_count"] == 1
     assert data["checks"]["up_to_date_check_count"] == 0
+
+
+async def test_get_crawler_status_in_progress(setup_catalog, client):
+    async def get_in_progress_count() -> int:
+        resp = await client.get("/api/status/crawler")
+        assert resp.status == 200
+        data = await resp.json()
+        return data["checks"]["in_progress_count"]
+
+    # Only crawler=BACKOFF: still crawlable, not in progress
+    await ResourceJobStatus.set(RESOURCE_ID, "crawler", "BACKOFF")
+    assert await get_in_progress_count() == 0
+
+    # Several active jobs on the same resource are counted once
+    await ResourceJobStatus.set(RESOURCE_ID, "csv", "ANALYSING_CSV")
+    await ResourceJobStatus.set(RESOURCE_ID, "parquet", "CONVERTING_TO_PARQUET")
+    assert await get_in_progress_count() == 1
+
+    # Deleted resources are not counted
+    await Resource.update(RESOURCE_ID, {"deleted": True})
+    assert await get_in_progress_count() == 0
 
 
 async def test_get_stats(setup_catalog, client, fake_check):
