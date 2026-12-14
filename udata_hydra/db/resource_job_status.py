@@ -25,6 +25,7 @@ JOB_STATUSES: dict[str, set[str]] = {
         "ANALYSING_PARQUET",  # parquet resource content currently being analysed by CSV detective
         "INSERTING_IN_DB",  # currently being inserted in DB
         "CONVERTING_TO_PARQUET",  # currently being converted to Parquet
+        "TO_BACKFILL_PARQUET",  # parquet export queued by the backfill-parquet command
     },
     "geojson": {
         "TO_ANALYSE_GEOJSON",  # geojson resource content to be analysed

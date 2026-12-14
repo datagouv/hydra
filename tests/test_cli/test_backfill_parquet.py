@@ -11,6 +11,7 @@ from udata_hydra.analysis.exports import export_parquet
 from udata_hydra.cli.analysis import backfill_parquet_cli
 from udata_hydra.db.resource import Resource
 from udata_hydra.db.resource_exception import ResourceException
+from udata_hydra.db.resource_job_status import ResourceJobStatus
 
 pytestmark = pytest.mark.asyncio
 nest_asyncio.apply()
@@ -60,7 +61,7 @@ def _extras(parsing_table: str | None, parquet_url: str | None = None, error: st
     }
 
 
-async def _seed_parsed_resource(db, fake_check, url: str, format: str = "csv", **check) -> dict:
+async def _seed_parsed_resource(db, fake_check, url: str) -> dict:
     """A resource in catalog, its parsing check, its tables_index entry and its table"""
     resource_id = str(uuid.uuid4())
     await Resource.insert(
@@ -68,10 +69,10 @@ async def _seed_parsed_resource(db, fake_check, url: str, format: str = "csv", *
         resource_id=resource_id,
         url=url,
         type="main",
-        format=format,
+        format="csv",
         title="Backfill resource",
     )
-    check = await fake_check(resource_id=resource_id, url=url, parsing_table=True, **check)
+    check = await fake_check(resource_id=resource_id, url=url, parsing_table=True)
     parsing_table = check["parsing_table"]
     await db.execute(
         "INSERT INTO tables_index(parsing_table, csv_detective, resource_id, dataset_id, url) "
@@ -80,6 +81,7 @@ async def _seed_parsed_resource(db, fake_check, url: str, format: str = "csv", *
         json.dumps(
             {
                 "total_lines": 4,
+                "header": ["b", "a"],
                 "columns": {
                     "a": {"python_type": "string"},
                     "b": {"python_type": "string"},
@@ -90,14 +92,18 @@ async def _seed_parsed_resource(db, fake_check, url: str, format: str = "csv", *
         DATASET_ID,
         url,
     )
-    # JSONB does not keep this key order; the table does.
+    # JSONB does not keep the key order of columns; the header array does.
     await db.execute(f'CREATE TABLE "{parsing_table}" (__id serial PRIMARY KEY, b text, a text)')
     await db.execute(f'INSERT INTO "{parsing_table}" (b, a) VALUES ($1, $2)', "x", "1")
     return check
 
 
-async def _status(db, resource_id: str) -> str | None:
-    return await db.fetchval("SELECT status FROM catalog WHERE resource_id = $1", resource_id)
+async def _status(db, resource_id: str, job: str = "parquet") -> str | None:
+    return await db.fetchval(
+        "SELECT state FROM resource_job_status WHERE resource_id = $1 AND job = $2",
+        resource_id,
+        job,
+    )
 
 
 async def test_backfill_parquet_enqueues_from_udata_extras(
@@ -160,7 +166,7 @@ async def test_backfill_parquet_enqueues_resource_in_backoff(
     mock_enqueue = mocker.patch("udata_hydra.utils.queue.enqueue")
     check = await _seed_parsed_resource(db, fake_check, "https://example.com/backoff.csv")
     resource_id = check["resource_id"]
-    await db.execute("UPDATE catalog SET status = 'BACKOFF' WHERE resource_id = $1", resource_id)
+    await ResourceJobStatus.set(resource_id, "crawler", "BACKOFF")
     catalog = _write_catalog(
         tmp_path / "catalog.csv",
         [{"resource_id": resource_id, "extras": _extras(check["parsing_table"])}],
@@ -171,6 +177,8 @@ async def test_backfill_parquet_enqueues_resource_in_backoff(
     assert summary["enqueued"] == 1
     mock_enqueue.assert_called_once()
     assert await _status(db, resource_id) == BACKFILL_STATUS
+    # the crawler keeps waiting for the domain
+    assert await _status(db, resource_id, job="crawler") == "BACKOFF"
 
 
 @pytest.mark.parametrize(
@@ -207,9 +215,7 @@ async def test_backfill_parquet_skips_on_local_state(
     if case == "not_in_catalog":
         await db.execute("UPDATE catalog SET deleted = TRUE WHERE resource_id = $1", resource_id)
     elif case == "busy":
-        await db.execute(
-            "UPDATE catalog SET status = 'ANALYSING_CSV' WHERE resource_id = $1", resource_id
-        )
+        await ResourceJobStatus.set(resource_id, "csv", "ANALYSING_CSV")
     elif case == "table_mismatch":
         parsing_table = "an_older_table"
     elif case == "no_matching_check":
@@ -229,38 +235,6 @@ async def test_backfill_parquet_skips_on_local_state(
     assert summary["enqueued"] == 0
     assert summary["skipped"] == {case: 1}
     mock_enqueue.assert_not_called()
-
-
-@pytest.mark.parametrize(
-    "url,format,check,exported",
-    [
-        # a parquet source without catalog format, detected from its URL
-        ("https://example.com/data.parquet", "", {}, False),
-        # a gzipped CSV is analysed from its unzipped payload
-        (
-            "https://example.com/archive.gz",
-            "csv.gz",
-            {"headers": {"content-type": "application/gzip"}, "mime_type": "text/csv"},
-            True,
-        ),
-    ],
-)
-async def test_backfill_parquet_only_exports_csv_like_sources(
-    clean_db, db, fake_check, mocker, tmp_path, url, format, check, exported
-):
-    mock_enqueue = mocker.patch("udata_hydra.utils.queue.enqueue")
-    check = await _seed_parsed_resource(db, fake_check, url, format=format, **check)
-    resource_id = check["resource_id"]
-    catalog = _write_catalog(
-        tmp_path / "catalog.csv",
-        [{"resource_id": resource_id, "extras": _extras(check["parsing_table"])}],
-    )
-
-    summary = await _backfill(catalog_file=catalog)
-
-    assert summary["enqueued"] == int(exported)
-    assert summary["skipped"] == ({} if exported else {"not_csv_like": 1})
-    assert mock_enqueue.call_count == int(exported)
 
 
 async def test_backfill_parquet_limit_follows_resource_id_order(

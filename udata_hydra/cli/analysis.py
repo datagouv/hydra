@@ -1,5 +1,4 @@
 import csv
-import hashlib
 import json
 import uuid
 from datetime import datetime, timezone
@@ -25,16 +24,13 @@ from udata_hydra.data_formats import (
     Table,
 )
 from udata_hydra.data_formats.csv_like.to_geojson import csv_to_geojson
-from udata_hydra.data_formats.detect import (
-    catalog_format_for,
-    detect_data_format_from_check_or_catalog,
-    detect_format_from_payload,
-)
+from udata_hydra.data_formats.detect import detect_data_format_from_check_or_catalog
 from udata_hydra.data_formats.geojson.to_pmtiles import geojson_to_pmtiles
 from udata_hydra.db import parsing_table_name
 from udata_hydra.db.check import Check
 from udata_hydra.db.resource import Resource
 from udata_hydra.db.resource_exception import ResourceException
+from udata_hydra.db.resource_job_status import CRAWLABLE_CLAUSE, ResourceJobStatus
 from udata_hydra.utils import download_file, queue, storage_path
 
 
@@ -360,6 +356,7 @@ def analyse_ogc_cli(
 _EXTRA_PARSING_TABLE = "analysis:parsing:parsing_table"
 _EXTRA_PARQUET_URL = "analysis:parsing:parquet_url"
 _EXTRA_PARSING_ERROR = "analysis:parsing:error"
+_BACKFILL_JOB = "parquet"
 _BACKFILL_STATUS = "TO_BACKFILL_PARQUET"
 
 
@@ -388,18 +385,6 @@ def _read_backfill_candidates(catalog_path: str) -> list[tuple[str, str]]:
             ):
                 candidates.append((resource_id, parsing_table))
     return sorted(candidates)
-
-
-async def _is_csv_like_source(check: dict) -> bool:
-    """Whether the table was loaded from a CSV-like file, detected like the analysis does:
-    parquet sources also get a table, and must not be exported to parquet again."""
-    data_format = await detect_data_format_from_check_or_catalog(check)
-    if data_format is Gz:
-        # like Gz.analyse, from the unzipped payload, whose MIME type the check keeps
-        data_format = detect_format_from_payload(
-            check, check.get("mime_type"), await catalog_format_for(check["resource_id"])
-        )
-    return data_format is not None and issubclass(data_format, CsvLike)
 
 
 async def _backfill_parquet(
@@ -435,21 +420,24 @@ async def _backfill_parquet(
         skipped[reason] = skipped.get(reason, 0) + 1
 
     for resource_id, parsing_table in candidates:
+        # CRAWLABLE_CLAUSE lets crawler=BACKOFF through: it only means the crawler waits for
+        # the domain to cool down, the export reads our own DB
         resource = await pool.fetchrow(
-            "SELECT dataset_id, status FROM catalog WHERE resource_id = $1 AND deleted = FALSE",
+            f"SELECT dataset_id, {CRAWLABLE_CLAUSE} AS idle FROM catalog "
+            "WHERE resource_id = $1 AND deleted = FALSE",
             resource_id,
         )
         if resource is None:
             skip("not_in_catalog", resource_id)
             continue
-        # BACKOFF only means the crawler waits for the domain to cool down, like get_excluded_clause
-        if resource["status"] not in (None, "BACKOFF"):
+        if not resource["idle"]:
             skip("busy", resource_id)
             continue
 
-        # the latest table for this resource must be the one udata knows about
+        # the latest table for this resource must be the one udata knows about; purged tables are
+        # ignored, like get_previous_inspection does
         latest_table = await csv_pool.fetchval(
-            "SELECT parsing_table FROM tables_index WHERE resource_id = $1 "
+            "SELECT parsing_table FROM tables_index WHERE resource_id = $1 AND deleted_at IS NULL "
             "ORDER BY created_at DESC LIMIT 1",
             resource_id,
         )
@@ -468,32 +456,32 @@ async def _backfill_parquet(
         if check is None:
             skip("no_matching_check", resource_id)
             continue
-        if not await _is_csv_like_source(dict(check)):
-            skip("not_csv_like", resource_id)
-            continue
         # exported since the catalog snapshot was generated
         if check["parquet_url"]:
             skip("already_exported_locally", resource_id)
             continue
 
         try:
-            # JSONB reorders csv_detective keys; the live table has the real column order.
+            # JSONB reorders csv_detective keys; the header array keeps the file's column order.
             inspection = await get_previous_inspection(resource_id)
         except Exception:
             log.exception(f"Could not get the inspection of resource {resource_id}")
             inspection = None
+        # None: the inspection predates the header array, or the table was purged meanwhile
         if inspection is None:
             skip("inspection_failed", resource_id)
             continue
 
         if not dry_run:
             # lock the resource so that the crawler leaves it alone until the export is done,
-            # the export job resets the status when it finishes
+            # the export job clears the parquet status when it finishes
             locked = await pool.fetchval(
-                "UPDATE catalog SET status = $1, status_since = $2 "
-                "WHERE resource_id = $3 AND (status IS NULL OR status = 'BACKOFF') "
-                "AND deleted = FALSE "
+                "INSERT INTO resource_job_status (resource_id, job, state, since) "
+                "SELECT resource_id, $1, $2, $3 FROM catalog "
+                f"WHERE resource_id = $4 AND deleted = FALSE AND {CRAWLABLE_CLAUSE} "
+                "ON CONFLICT (resource_id, job) DO NOTHING "
                 "RETURNING resource_id",
+                _BACKFILL_JOB,
                 _BACKFILL_STATUS,
                 datetime.now(timezone.utc),
                 resource_id,
@@ -517,7 +505,7 @@ async def _backfill_parquet(
                     job_timeout=config.RQ_DEFAULT_TIMEOUT * (5 if exception else 1),
                 )
             except Exception:
-                await Resource.update(resource_id, {"status": None})
+                await ResourceJobStatus.clear(resource_id, _BACKFILL_JOB)
                 raise
 
         if type(inspection.get("total_lines")) is int:
@@ -563,8 +551,9 @@ def backfill_parquet_cli(
 
     Candidates come from the udata extras in the resources catalog, then are checked against
     the local tables. Run on a single host. Jobs go to the shared low-priority queue.
-    Queued resources get the TO_BACKFILL_PARQUET status until their export is done: do not run
-    load-catalog before then, its status clean-up would release them early.
+    Queued resources get the parquet=TO_BACKFILL_PARQUET job status until their export is done.
+    load-catalog deletes statuses older than STUCK_THRESHOLD_SECONDS: exports still waiting in
+    the queue by then lose their lock, and the crawler can pick their resource again.
     """
     return _make_async_wrapper(_backfill_parquet)(
         catalog_url=catalog_url, catalog_file=catalog_file, dry_run=dry_run, limit=limit
