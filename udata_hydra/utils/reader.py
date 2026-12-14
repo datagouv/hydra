@@ -16,6 +16,14 @@ def generate_dialect(inspection: dict) -> stdcsv.Dialect:
     return CustomDialect()
 
 
+def _excel_value(value):
+    # Excel stores every number as a float: give integers back as int, like pandas does in
+    # csv-detective, otherwise a column it detected as int could not be cast
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    return value
+
+
 class Reader:
     def __init__(self, file_path: Path | str, inspection: dict):
         self.file_path = file_path if isinstance(file_path, str) else file_path.as_posix()
@@ -32,7 +40,8 @@ class Reader:
         if self.inspection.get("engine") == "openpyxl":
             with open(self.file_path, "rb") as f:
                 content = BytesIO(f.read())
-            self.file = openpyxl.load_workbook(content)
+            # read the values computed by the formulas, like pandas in csv-detective
+            self.file = openpyxl.load_workbook(content, data_only=True)
             self.sheet = self.file[self.inspection["sheet_name"]]
             self.reader = self._excel_reader()
 
@@ -64,7 +73,7 @@ class Reader:
             # skipping header
             if idx <= self.nb_skip:
                 continue
-            yield [c.value for c in row]
+            yield [_excel_value(c.value) for c in row]
 
     def __iter__(self):
         return self.reader
