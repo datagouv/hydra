@@ -1,7 +1,12 @@
+import re
+
 from asyncpg import Record
 
 from udata_hydra import config, context
 from udata_hydra.db.resource_job_status import CRAWLABLE_CLAUSE, ResourceJobStatus
+
+# Only allow a single column name made of identifier characters, or the "*" wildcard
+ALLOWED_COLUMN_NAME_RE = re.compile(r"^(\*|[a-zA-Z_][a-zA-Z0-9_]*)$")
 
 
 class Resource:
@@ -9,10 +14,12 @@ class Resource:
 
     @classmethod
     async def get(cls, resource_id: str, column_name: str = "*") -> Record | None:
+        if not ALLOWED_COLUMN_NAME_RE.match(column_name):
+            raise ValueError(f"Invalid column_name: {column_name!r}")
         pool = await context.pool()
         async with pool.acquire() as connection:
-            q = f"""SELECT {column_name} FROM catalog WHERE resource_id = '{resource_id}';"""
-            return await connection.fetchrow(q)
+            q = f"""SELECT {column_name} FROM catalog WHERE resource_id = $1;"""
+            return await connection.fetchrow(q, resource_id)
 
     @classmethod
     async def insert(
