@@ -9,6 +9,13 @@ from udata_hydra.db.resource_job_status import CRAWLABLE_CLAUSE, ResourceJobStat
 from udata_hydra.utils.http import format_utc_datetime
 from udata_hydra.worker import QUEUES
 
+try:
+    from udata_hydra._version import __commit__
+except ImportError:
+    __commit__ = "unknown"
+
+COMMIT = __commit__.removeprefix("g")[:7]
+
 
 async def get_resources_status_counts(request: web.Request, total_count: int) -> dict:
     """Resource-level idle/busy plus per-job row counts.
@@ -190,6 +197,7 @@ async def get_health(request: web.Request) -> web.Response:
     return web.json_response(
         {
             "version": config.APP_VERSION,
+            "commit": COMMIT,
             "python_version": platform.python_version(),
             "environment": config.ENVIRONMENT or "unknown",
             "uptime_since": format_utc_datetime(request.app["started_at"]),
