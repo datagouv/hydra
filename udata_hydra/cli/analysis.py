@@ -412,6 +412,7 @@ async def _backfill_parquet(
     csv_pool = await context.pool("csv")
     skipped: dict[str, int] = {}
     enqueued = 0
+    renotified = 0
     # rows to export, according to csv-detective: a rough measure of the batch size
     total_lines = 0
 
@@ -456,9 +457,11 @@ async def _backfill_parquet(
         if check is None:
             skip("no_matching_check", resource_id)
             continue
-        # exported since the catalog snapshot was generated
+        # exported locally but udata has no parquet_url (e.g. the notification failed): resend it
         if check["parquet_url"]:
-            skip("already_exported_locally", resource_id)
+            if not dry_run:
+                await helpers.notify_udata(resource, check)
+            renotified += 1
             continue
 
         try:
@@ -516,6 +519,7 @@ async def _backfill_parquet(
     summary = {
         "candidates": len(candidates),
         "enqueued": enqueued,
+        "renotified": renotified,
         "skipped": skipped,
         "total_lines": total_lines,
     }
@@ -542,7 +546,7 @@ def backfill_parquet_cli(
         min=1,
         help=(
             "Stop after this many exports. With --dry-run, limits how many candidates are counted. "
-            "Exported resources are skipped on the next run"
+            "Exported resources leave the candidates once udata has regenerated the catalog"
         ),
     ),
 ):
@@ -553,6 +557,8 @@ def backfill_parquet_cli(
     Queued resources get the parquet=TO_BACKFILL_PARQUET job status until their export is done.
     load-catalog deletes statuses older than STUCK_THRESHOLD_SECONDS: exports still waiting in
     the queue by then lose their lock, and the crawler can pick their resource again.
+    Wait for a new catalog between batches: until then, the resources exported by the previous
+    batches are still candidates, and udata gets notified of each of them again.
     """
     return _make_async_wrapper(_backfill_parquet)(
         catalog_url=catalog_url, catalog_file=catalog_file, dry_run=dry_run, limit=limit

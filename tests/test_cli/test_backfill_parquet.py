@@ -1,7 +1,7 @@
 import csv
 import json
 import uuid
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import nest_asyncio2 as nest_asyncio
 import pytest
@@ -212,7 +212,7 @@ async def test_backfill_parquet_filters_on_catalog(clean_db, mocker, tmp_path, r
 
 @pytest.mark.parametrize(
     "case",
-    ["not_in_catalog", "busy", "table_mismatch", "no_matching_check", "already_exported_locally"],
+    ["not_in_catalog", "busy", "table_mismatch", "no_matching_check"],
 )
 async def test_backfill_parquet_skips_on_local_state(
     clean_db, db, fake_check, mocker, tmp_path, case
@@ -229,11 +229,6 @@ async def test_backfill_parquet_skips_on_local_state(
         parsing_table = "an_older_table"
     elif case == "no_matching_check":
         await db.execute("UPDATE checks SET parsing_table = NULL WHERE id = $1", check["id"])
-    elif case == "already_exported_locally":
-        await db.execute(
-            "UPDATE checks SET parquet_url = 'https://example.org/file.parquet' WHERE id = $1",
-            check["id"],
-        )
     catalog = _write_catalog(
         tmp_path / "catalog.csv",
         [{"resource_id": resource_id, "extras": _extras(parsing_table)}],
@@ -243,6 +238,35 @@ async def test_backfill_parquet_skips_on_local_state(
 
     assert summary["enqueued"] == 0
     assert summary["skipped"] == {case: 1}
+    mock_enqueue.assert_not_called()
+
+
+async def test_backfill_parquet_renotifies_udata_when_exported_locally(
+    clean_db, db, fake_check, mocker, tmp_path
+):
+    """Exported locally but udata has no parquet_url: notify udata again, no new export"""
+    mock_enqueue = mocker.patch("udata_hydra.utils.queue.enqueue")
+    mock_notify = mocker.patch("udata_hydra.cli.analysis.helpers.notify_udata", new=AsyncMock())
+    check = await _seed_parsed_resource(db, fake_check, "https://example.com/exported.csv")
+    await db.execute(
+        "UPDATE checks SET parquet_url = 'https://example.org/file.parquet' WHERE id = $1",
+        check["id"],
+    )
+    catalog = _write_catalog(
+        tmp_path / "catalog.csv",
+        [{"resource_id": check["resource_id"], "extras": _extras(check["parsing_table"])}],
+    )
+
+    summary = await _backfill(catalog_file=catalog, dry_run=True)
+    assert summary["renotified"] == 1
+    mock_notify.assert_not_called()
+
+    summary = await _backfill(catalog_file=catalog)
+    assert summary["renotified"] == 1
+    assert summary["enqueued"] == 0
+    assert summary["skipped"] == {}
+    mock_notify.assert_called_once()
+    assert mock_notify.call_args.args[1]["parquet_url"] == "https://example.org/file.parquet"
     mock_enqueue.assert_not_called()
 
 
