@@ -5,7 +5,7 @@ from aiohttp import web
 
 from udata_hydra import config, context
 from udata_hydra.db.resource import Resource
-from udata_hydra.db.resource_job_status import CRAWLABLE_CLAUSE, ResourceJobStatus
+from udata_hydra.db.resource_job_status import ACTIVE_STATUS_CLAUSE, ResourceJobStatus
 from udata_hydra.utils.http import format_utc_datetime
 from udata_hydra.worker import QUEUES
 
@@ -50,18 +50,19 @@ async def get_crawler_status(request: web.Request) -> web.Response:
     """
     stats_combined: dict = await request.app["pool"].fetchrow(q, now)
 
-    # Count resources in progress (not idle and not only crawler=BACKOFF)
+    # Count resources in progress (not idle and not only crawler=BACKOFF).
+    # Start from resource_job_status (small) rather than catalog (large) for speed.
     excluded_patterns_clause = " AND ".join(
         [f"catalog.url NOT LIKE '{p}'" for p in (config.EXCLUDED_PATTERNS or [])]
         + [
             "catalog.deleted = False",
-            f"NOT ({CRAWLABLE_CLAUSE})",
+            ACTIVE_STATUS_CLAUSE,
         ]
     )
     q_in_progress = f"""
-        SELECT
-            COALESCE(COUNT(*), 0) AS count_in_progress
-        FROM catalog
+        SELECT COUNT(DISTINCT s.resource_id) AS count_in_progress
+        FROM resource_job_status s
+        JOIN catalog ON catalog.resource_id = s.resource_id
         WHERE {excluded_patterns_clause}
     """
     stats_in_progress: dict = await request.app["pool"].fetchrow(q_in_progress)
