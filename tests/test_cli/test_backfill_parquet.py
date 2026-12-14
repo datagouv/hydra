@@ -13,12 +13,14 @@ from udata_hydra.cli.analysis import backfill_parquet_cli
 from udata_hydra.db.resource import Resource
 from udata_hydra.db.resource_exception import ResourceException
 from udata_hydra.db.resource_job_status import ResourceJobStatus
+from udata_hydra.utils import queue
 from udata_hydra.utils.queue import enqueue as real_enqueue
 
 pytestmark = pytest.mark.asyncio
 nest_asyncio.apply()
 
 BACKFILL_STATUS = "TO_BACKFILL_PARQUET"
+PARQUET_URL = "https://example.org/file.parquet"
 
 
 @pytest.fixture(autouse=True)
@@ -85,8 +87,8 @@ async def _seed_parsed_resource(db, fake_check, url: str) -> dict:
                 "total_lines": 4,
                 "header": ["b", "a"],
                 "columns": {
-                    "a": {"python_type": "string"},
-                    "b": {"python_type": "string"},
+                    "a": {"python_type": "string", "format": "string"},
+                    "b": {"python_type": "string", "format": "string"},
                 },
             }
         ),
@@ -108,11 +110,25 @@ async def _status(db, resource_id: str, job: str = "parquet") -> str | None:
     )
 
 
+def _mock_export_outputs(mocker) -> AsyncMock:
+    """Let the real export job run, without uploading to S3 nor notifying udata"""
+    s3_client = MagicMock()
+    s3_client.send_file.return_value = PARQUET_URL
+    mocker.patch("udata_hydra.analysis.exports.context.s3_client", return_value=s3_client)
+    return mocker.patch("udata_hydra.analysis.exports.helpers.notify_udata", new=AsyncMock())
+
+
+async def _parquet_url(db, check_id: int) -> str | None:
+    return await db.fetchval("SELECT parquet_url FROM checks WHERE id = $1", check_id)
+
+
 async def test_backfill_parquet_enqueues_from_udata_extras(
     clean_db, db, fake_check, mocker, tmp_path
 ):
     """The parsing check is used even when a later crawl without parsing is the last check"""
-    mock_enqueue = mocker.patch("udata_hydra.utils.queue.enqueue")
+    # the autouse patch_enqueue runs the job right away
+    mock_enqueue = mocker.spy(queue, "enqueue")
+    mock_notify = _mock_export_outputs(mocker)
     url = "https://example.com/eligible.csv"
     check = await _seed_parsed_resource(db, fake_check, url)
     resource_id = check["resource_id"]
@@ -141,7 +157,15 @@ async def test_backfill_parquet_enqueues_from_udata_extras(
     assert table.table_name == check["parsing_table"]
     assert table.dataset_id == DATASET_ID
     assert list(table.inspection["columns"]) == ["b", "a"]
-    assert await _status(db, resource_id) == BACKFILL_STATUS
+    # the export ran on the parsing check, notified udata and released the lock
+    assert await _parquet_url(db, check["id"]) == PARQUET_URL
+    mock_notify.assert_called_once()
+    assert await _status(db, resource_id) is None
+
+    # the next run has nothing left to export
+    summary = await _backfill(catalog_file=catalog)
+    assert summary["enqueued"] == 0
+    mock_enqueue.assert_called_once()
 
 
 async def test_backfill_parquet_gives_resource_exceptions_a_longer_timeout(
@@ -273,12 +297,12 @@ async def test_backfill_parquet_renotifies_udata_when_exported_locally(
 async def test_backfill_parquet_limit_follows_resource_id_order(
     clean_db, db, fake_check, mocker, tmp_path
 ):
-    mock_enqueue = mocker.patch("udata_hydra.utils.queue.enqueue")
+    _mock_export_outputs(mocker)
     checks = [
         await _seed_parsed_resource(db, fake_check, f"https://example.com/{i}.csv")
         for i in range(2)
     ]
-    first = min(checks, key=lambda c: c["resource_id"])
+    first, second = sorted(checks, key=lambda c: c["resource_id"])
     catalog = _write_catalog(
         tmp_path / "catalog.csv",
         [
@@ -290,8 +314,8 @@ async def test_backfill_parquet_limit_follows_resource_id_order(
     summary = await _backfill(catalog_file=catalog, limit=1)
 
     assert summary["enqueued"] == 1
-    mock_enqueue.assert_called_once()
-    assert mock_enqueue.call_args.kwargs["check"]["id"] == first["id"]
+    assert await _parquet_url(db, first["id"]) == PARQUET_URL
+    assert await _parquet_url(db, second["id"]) is None
 
 
 async def test_backfill_parquet_releases_lock_when_enqueue_fails(
