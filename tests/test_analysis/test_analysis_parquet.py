@@ -412,7 +412,8 @@ async def test_parquet_to_db_create_table_failure_raises_parse_exception(
     await db.execute(f'DROP TABLE IF EXISTS "{table_name}"')
 
 
-async def test_parquet_to_db_indexes_renamed(db, clean_db, fake_check):
+@pytest.mark.parametrize("debug_insert", [False, True])
+async def test_parquet_to_db_indexes_renamed(db, clean_db, fake_check, debug_insert):
     """Indexes created with shadow table names are renamed to the real table name."""
     check = await fake_check()
     table_name = parsing_table_name(check["url"])
@@ -432,7 +433,9 @@ async def test_parquet_to_db_indexes_renamed(db, clean_db, fake_check):
     with NamedTemporaryFile(suffix=".parquet", dir=storage_path("")) as fp:
         df.to_parquet(fp.name)
         file = Parquet(file_name=os.path.basename(fp.name), inspection=inspection)
-        table = await file.to_db(check=check, table_indexes=table_indexes)
+        table = await file.to_db(
+            check=check, table_indexes=table_indexes, debug_insert=debug_insert
+        )
 
     assert table.table_name == table_name
 

@@ -165,7 +165,10 @@ async def test_reserved_column_name(db, clean_db, fake_check, insert_fake_resour
     assert res["xmin__hydra_renamed"] == "test"
 
 
-async def test_csv_to_db_indexes_renamed(db, clean_db, fake_check, insert_fake_resource):
+@pytest.mark.parametrize("debug_insert", [False, True])
+async def test_csv_to_db_indexes_renamed(
+    db, clean_db, fake_check, insert_fake_resource, debug_insert
+):
     """Indexes created with shadow table names are renamed to the real table name."""
     await insert_fake_resource()
     check = await fake_check()
@@ -177,7 +180,9 @@ async def test_csv_to_db_indexes_renamed(db, clean_db, fake_check, insert_fake_r
         file = Csv(file_name=os.path.basename(fp.name), resource_id=RESOURCE_ID)
         await file.inspect()
         table_indexes = {"name": "index", "category": "index"}
-        table = await file.to_db(check=check, table_indexes=table_indexes)
+        table = await file.to_db(
+            check=check, table_indexes=table_indexes, debug_insert=debug_insert
+        )
 
     assert table.table_name == table_name
 
