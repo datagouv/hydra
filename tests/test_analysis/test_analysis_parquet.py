@@ -14,6 +14,7 @@ from udata_hydra import config
 from udata_hydra.analysis import helpers
 from udata_hydra.analysis.exports import export_parquet
 from udata_hydra.data_formats import Parquet, Table
+from udata_hydra.db import parsing_table_name
 from udata_hydra.db.resource_job_status import ResourceJobStatus
 from udata_hydra.utils import ParseException, storage_path
 
@@ -335,7 +336,7 @@ async def test_parquet_to_db_rejects_too_long_column_name(fake_check):
 async def test_parquet_to_db_copy_failure_raises_parse_exception(db, clean_db, fake_check, mocker):
     """Wrap PostgreSQL COPY failures in a ParseException for consistent error handling."""
     check = await fake_check()
-    table_name = hashlib.md5(check["url"].encode("utf-8")).hexdigest()
+    table_name = parsing_table_name(check["url"])
 
     await db.execute(f'CREATE TABLE "{table_name}" (__id SERIAL PRIMARY KEY, val text)')
     await db.execute(f"INSERT INTO \"{table_name}\" (val) VALUES ('original-data')")
@@ -379,7 +380,7 @@ async def test_parquet_to_db_create_table_failure_raises_parse_exception(
 ):
     """Wrap CREATE TABLE failures in a ParseException for consistent error handling."""
     check = await fake_check()
-    table_name = hashlib.md5(check["url"].encode("utf-8")).hexdigest()
+    table_name = parsing_table_name(check["url"])
 
     await db.execute(f'CREATE TABLE "{table_name}" (__id SERIAL PRIMARY KEY, val text)')
     await db.execute(f"INSERT INTO \"{table_name}\" (val) VALUES ('original-data')")
@@ -414,7 +415,7 @@ async def test_parquet_to_db_create_table_failure_raises_parse_exception(
 async def test_parquet_to_db_indexes_renamed(db, clean_db, fake_check):
     """Indexes created with shadow table names are renamed to the real table name."""
     check = await fake_check()
-    table_name = hashlib.md5(check["url"].encode("utf-8")).hexdigest()
+    table_name = parsing_table_name(check["url"])
 
     df = pd.DataFrame(
         {"name": ["Alice", "Bob"], "score": [100, 90], "category": ["Science", "Arts"]}

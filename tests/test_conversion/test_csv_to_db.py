@@ -9,6 +9,7 @@ import pytest
 from tests.conftest import RESOURCE_ID
 from udata_hydra import config
 from udata_hydra.data_formats import Csv
+from udata_hydra.db import parsing_table_name
 from udata_hydra.utils import ParseException, storage_path
 
 pytestmark = pytest.mark.asyncio
@@ -168,7 +169,7 @@ async def test_csv_to_db_indexes_renamed(db, clean_db, fake_check, insert_fake_r
     """Indexes created with shadow table names are renamed to the real table name."""
     await insert_fake_resource()
     check = await fake_check()
-    table_name = hashlib.md5(check["url"].encode("utf-8")).hexdigest()
+    table_name = parsing_table_name(check["url"])
 
     with NamedTemporaryFile(dir=storage_path("")) as fp:
         fp.write(b"name,score,category\nAlice,100,Science\nBob,90,Arts\n")
@@ -207,7 +208,7 @@ async def test_csv_to_db_transaction_rollback_on_create_failure(
     """When CREATE TABLE fails on the shadow table, the real table is untouched."""
     await insert_fake_resource()
     check = await fake_check()
-    table_name = hashlib.md5(check["url"].encode("utf-8")).hexdigest()
+    table_name = parsing_table_name(check["url"])
 
     # Simulate a previous successful import
     await db.execute(f'CREATE TABLE "{table_name}" (__id SERIAL PRIMARY KEY, val text)')
@@ -243,7 +244,7 @@ async def test_csv_to_db_transaction_rollback_on_copy_failure(
     """When copy_records_to_table fails, the shadow table is dropped and the real table is untouched."""
     await insert_fake_resource()
     check = await fake_check()
-    table_name = hashlib.md5(check["url"].encode("utf-8")).hexdigest()
+    table_name = parsing_table_name(check["url"])
 
     # Simulate a previous successful import
     await db.execute(f'CREATE TABLE "{table_name}" (__id SERIAL PRIMARY KEY, val text)')
@@ -286,7 +287,7 @@ async def test_csv_to_db_transaction_rollback_on_swap_failure(
     """When the swap fails, the real table is untouched and the shadow table is dropped."""
     await insert_fake_resource()
     check = await fake_check()
-    table_name = hashlib.md5(check["url"].encode("utf-8")).hexdigest()
+    table_name = parsing_table_name(check["url"])
 
     # Simulate a previous successful import
     await db.execute(f'CREATE TABLE "{table_name}" (__id SERIAL PRIMARY KEY, val text)')
