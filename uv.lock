@@ -638,7 +638,7 @@ wheels = [
 
 [[package]]
 name = "csv-detective"
-version = "0.13.0"
+version = "0.13.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "charset-normalizer" },
@@ -658,7 +658,7 @@ dependencies = [
     { name = "xlrd" },
 ]
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/dd/d9/37c3abcaac20b6ade7adb8c990420e30f21c1f127bed034dfb986994abce/csv_detective-0.13.0-py3-none-any.whl", hash = "sha256:e2bdefc41062b0fc30a4bbbb30d0df4abf9edcedf02957578f6508f909893d26", size = 242229, upload-time = "2026-10-20T12:37:50.217Z" },
+    { url = "https://files.pythonhosted.org/packages/ac/ee/444c1036bae2d826018601d95e0ac50125484172b007035ec50f900b77a8/csv_detective-0.13.1-py3-none-any.whl", hash = "sha256:d378ee85acad095f4efb228b7ecbb2e4f3049002ca11bde54afce45875a62ace", size = 242810, upload-time = "2026-12-15T13:22:19.855Z" },
 ]
 
 [[package]]
@@ -2550,7 +2550,7 @@ requires-dist = [
     { name = "asyncpg", specifier = ">=0.29.0" },
     { name = "boto3", specifier = ">=1.35.0" },
     { name = "coloredlogs", specifier = ">=15.0.1" },
-    { name = "csv-detective", specifier = "==0.13.0" },
+    { name = "csv-detective", specifier = "==0.13.1" },
     { name = "dateparser", specifier = ">=1.1.7" },
     { name = "humanfriendly", specifier = ">=10.0" },
     { name = "json-stream", specifier = ">=2.3.3" },
