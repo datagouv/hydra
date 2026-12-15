@@ -24,12 +24,12 @@ def parsing_table_name(url: str) -> str:
 
 
 # Matches the names built by `new_shadow_table_name`, to purge leftover shadow tables
-SHADOW_TABLE_NAME_PATTERN = r"^[0-9a-f]{32}_s[0-9a-f]{4}$"
+SHADOW_TABLE_NAME_PATTERN = r"^[0-9a-f]{32}_s[0-9a-f]{8}$"
 
 
 def new_shadow_table_name(table_name: str) -> str:
     """Random temporary name to load a parsing table under, before swapping it with the real one."""
-    return f"{table_name}_s{uuid.uuid4().hex[:4]}"
+    return f"{table_name}_s{uuid.uuid4().hex[:8]}"
 
 
 def quote_ident(name: str) -> str:
