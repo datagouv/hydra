@@ -11,6 +11,7 @@ from udata_hydra.cli import (
     purge_csv_tables,
     purge_selected_csv_tables,
 )
+from udata_hydra.cli.purge import _purge_shadow_tables
 
 pytestmark = pytest.mark.asyncio
 nest_asyncio.apply()
@@ -230,3 +231,17 @@ async def test_purge_selected_csv_tables(setup_catalog, db, fake_check, _kwargs)
             )
             assert len(check) == 1
             assert check[0]["parsing_table"] is None
+
+
+async def test_purge_shadow_tables(db):
+    parsing_table = "a" * 32
+    shadow_table = f"{parsing_table}_s12345678"
+    not_a_shadow_table = f"{parsing_table}_s1234"
+    for table in (parsing_table, shadow_table, not_a_shadow_table):
+        await db.execute(f'CREATE TABLE "{table}"(id serial)')
+
+    await _purge_shadow_tables()
+
+    await _assert_pg_table_missing(db, shadow_table)
+    await _assert_pg_table_exists(db, parsing_table)
+    await _assert_pg_table_exists(db, not_a_shadow_table)
