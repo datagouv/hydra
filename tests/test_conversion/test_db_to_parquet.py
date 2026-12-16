@@ -74,7 +74,7 @@ async def test_db_to_parquet(clean_db, fake_check, mocker):
 
 
 async def test_db_to_parquet_keeps_the_time_of_datetimes(clean_db, fake_check, mocker, tmp_path):
-    """Readers of the parquet (api-tabular on DuckDB) serve the same values as the table, aware
+    """Readers of the parquet (tabular-api on DuckDB) serve the same values as the table, aware
     datetimes in UTC like timestamptz."""
     csv = tmp_path / "datetimes.csv"
     csv.write_text(
@@ -113,7 +113,7 @@ async def test_db_to_parquet_keeps_the_time_of_datetimes(clean_db, fake_check, m
 async def test_db_to_parquet_keeps_the_rows_in_the_order_of_the_file(
     clean_db, fake_check, db, mocker, tmp_path
 ):
-    """Readers of the parquet (api-tabular on DuckDB) number the rows by their position in the
+    """Readers of the parquet (tabular-api on DuckDB) number the rows by their position in the
     file, which must give back the __id of the table: the rank of the row in the source file."""
     csv = tmp_path / "rows.csv"
     csv.write_text("val\n" + "".join(f"row{i}\n" for i in range(1, 6)))
@@ -135,7 +135,7 @@ async def test_db_to_parquet_keeps_the_rows_in_the_order_of_the_file(
 
 async def test_db_to_parquet_embeds_latest_tables_index_entry(clean_db, fake_check, db, mocker):
     """The parquet carries the csv-detective inspection and ingestion date of the latest
-    `tables_index` entry of its table, so that a reader of the file alone (api-tabular on DuckDB)
+    `tables_index` entry of its table, so that a reader of the file alone (tabular-api on DuckDB)
     can serve the same profile. A previous ingestion of the same url leaves a stale entry."""
     mocker.patch("udata_hydra.config.DB_TO_PARQUET", True)
     check = await fake_check()
