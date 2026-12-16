@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.14.7 (2026-12-16)
+
+- chore: upgrade CSV detective to 0.13.1 ([#531](https://github.com/datagouv/hydra/pull/531))
+- feat: analyse the single tabular file held in a zip archive ([#469](https://github.com/datagouv/hydra/pull/469))
+- fix: read Excel files like csv-detective does, with computed formula values and integers as int ([#528](https://github.com/datagouv/hydra/pull/528))
+- fix: speed up in_progress count in /api/status/crawler ([#529](https://github.com/datagouv/hydra/pull/529))
+
+
 ## 2.14.6 (2026-12-11)
 
 - clean: remove entry in .gitignore ([#526](https://github.com/datagouv/hydra/pull/526))
