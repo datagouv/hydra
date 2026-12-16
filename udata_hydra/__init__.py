@@ -26,7 +26,11 @@ class Configurator:
         local_settings = os.environ.get("HYDRA_SETTINGS", Path.cwd() / "config.toml")
         if Path(local_settings).exists():
             with open(Path(local_settings), "rb") as f:
-                configuration.update(tomllib.load(f))
+                for key, value in tomllib.load(f).items():
+                    # for nested settings (e.g. MAX_FILESIZE_ALLOWED.csv), keep the default keys not set locally
+                    if isinstance(value, dict) and isinstance(configuration.get(key), dict):
+                        value = configuration[key] | value
+                    configuration[key] = value
 
         self.configuration = configuration
         self.check()
