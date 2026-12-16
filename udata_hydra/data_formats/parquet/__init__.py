@@ -94,7 +94,7 @@ class Parquet(DataFormat):
             self.path.unlink(missing_ok=True)
 
         # the file of the producer is exported again from the table, like a CSV: the readers of
-        # the exported files (api-tabular) get the embedded inspection and the rows in __id order
+        # the exported files (tabular-api) get the embedded inspection and the rows in __id order
         if config.DB_TO_PARQUET:
             from udata_hydra.analysis.exports import export_parquet
 

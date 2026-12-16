@@ -193,7 +193,7 @@ async def test_parquet_of_a_producer_exported_from_its_table(
     setup_catalog, db, rmock, fake_check, produce_mock, mocker
 ):
     """The values of the producer file survive the table, and csv-detective's analysis of it,
-    formats and profile included, is stored and embedded in the file api-tabular reads."""
+    formats and profile included, is stored and embedded in the file tabular-api reads."""
     mocker.patch("udata_hydra.data_formats.parquet.queue.enqueue")
     check, table = await _analyse_producer_parquet(rmock, fake_check)
     res = await db.fetchrow(
@@ -206,7 +206,7 @@ async def test_parquet_of_a_producer_exported_from_its_table(
 
     exported = pq.read_table(parquet.path)
     parquet.path.unlink()
-    # the inspection of the producer file, which api-tabular serves as the profile
+    # the inspection of the producer file, which tabular-api serves as the profile
     embedded = json.loads(exported.schema.metadata[b"csv_detective"])
     assert embedded["columns"]["stamp"]["format"] == "datetime_aware"
     assert embedded["columns"]["code_postal"]["format"] == "code_postal"
