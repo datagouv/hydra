@@ -101,7 +101,8 @@ else
 fi
 
 # Get the last tag
-LAST_TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "")
+# Ignore the dev tags pushed by the CI (tag-dev job)
+LAST_TAG=$(git describe --tags --abbrev=0 --exclude '*.dev*' 2>/dev/null || echo "")
 
 if [ -z "$LAST_TAG" ]; then
     echo "No previous tag found, getting all commits"
