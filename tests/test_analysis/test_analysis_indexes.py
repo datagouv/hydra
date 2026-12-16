@@ -47,6 +47,7 @@ async def test_parquet_indexes_created_without_exception(
     file = await download_from_check(check, Parquet)
     with patch("udata_hydra.config.PARQUET_TO_DB", True):
         table = await file.analyse(check=check)
+    assert table is not None
 
     indexes = await get_columns_with_indexes(table.table_name)
     assert {idx["column_name"] for idx in indexes} == {"__id", "siren"}

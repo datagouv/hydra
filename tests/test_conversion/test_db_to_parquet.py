@@ -73,6 +73,25 @@ async def test_db_to_parquet(clean_db, fake_check, mocker):
     parquet.path.unlink()
 
 
+async def test_db_to_parquet_with_renamed_columns(clean_db, fake_check, mocker, tmp_path):
+    """The exported Parquet keeps the source column names, even when PG renamed them."""
+    mocker.patch("udata_hydra.config.DB_TO_PARQUET", True)
+    long_col = "Nombre de logements sociaux conventionnés livrés au cours de l'année 2023"
+    csv = tmp_path / "renamed.csv"
+    csv.write_text(f"xmin,{long_col}\n1,test", encoding="utf-8")
+    check = await fake_check()
+    file = CsvLike(file_name=str(csv))
+    await file.inspect()
+    table = await file.to_db(check=check)
+    parquet = await table.to_parquet()
+
+    assert parquet is not None
+    exported = pq.ParquetFile(parquet.path).read()
+    assert exported.column_names == ["xmin", long_col]
+    assert exported.to_pydict()[long_col] == ["test"]
+    parquet.path.unlink()
+
+
 async def test_db_to_parquet_keeps_the_time_of_datetimes(clean_db, fake_check, mocker, tmp_path):
     """Readers of the parquet (api-tabular on DuckDB) serve the same values as the table, aware
     datetimes in UTC like timestamptz."""
