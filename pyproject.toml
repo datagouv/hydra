@@ -87,6 +87,8 @@ line-length = 100
 [tool.setuptools_scm]
 version_scheme = "guess-next-dev"
 local_scheme = "no-local-version"
+# Default command, plus the exclusion of the dev tags pushed by the CI (tag-dev job)
+git_describe_command = ["git", "describe", "--dirty", "--tags", "--long", "--match", "*[0-9]*", "--exclude", "*.dev*"]
 
 # Provisional: drop when sentry-sdk requires a patched urllib3 lower bound (GHSA-mf9v-mfxr-j63j).
 [tool.uv]

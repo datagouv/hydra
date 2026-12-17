@@ -143,6 +143,24 @@ jobs:
           command: |
             uv publish dist/*  # use UV_PUBLISH_TOKEN
 
+  tag-dev:
+    docker:
+      - image: cimg/base:stable
+    steps:
+      - attach_workspace:
+          at: .
+      - run:
+          name: Push a git tag for the dev version
+          # These tags are reachable from main, so setuptools_scm (pyproject.toml) and tag_version.sh exclude "*.dev*"
+          # tags when looking for the last release.
+          command: |
+            source version.sh
+            if [[ "$RELEASE_VERSION" != *.dev* ]]; then
+              echo "$RELEASE_VERSION is a release, already tagged by tag_version.sh"
+              exit 0
+            fi
+            git push "https://x-access-token:${GITHUB_TOKEN}@github.com/datagouv/hydra.git" "HEAD:refs/tags/v$RELEASE_VERSION"
+
   create-sentry-release:
     docker:
       - image: cimg/base:stable
@@ -222,6 +240,13 @@ workflows:
               only:
                 - << pipeline.parameters.publish-branch >>
           context: org-global
+      - tag-dev:
+          requires:
+            - build
+          filters:
+            branches:
+              only:
+                - << pipeline.parameters.publish-branch >>
       - create-sentry-release:
           requires:
             - publish
