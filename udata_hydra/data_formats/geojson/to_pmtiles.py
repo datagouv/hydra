@@ -47,17 +47,24 @@ def geojson_to_pmtiles(file: Geojson) -> "PMTiles":
     ]
     # stream stderr instead of buffering it: it can be huge (one line per feature)
     process = subprocess.Popen(command, stderr=subprocess.PIPE, text=True, errors="replace")
-    last_line = ""
+    # parsing errors start with "<input path>:<line>:", e.g. "/tmp/x:1: Found unexpected character"
+    input_prefix = f"{file.path.as_posix()}:"
+    first_parsing_error = last_line = ""
     for i, line in enumerate(process.stderr or []):
         if i < MAX_LOGGED_STDERR_LINES:
             log.info(f"tippecanoe: {line.rstrip()}")
+        if not first_parsing_error and line.startswith(input_prefix):
+            first_parsing_error = line.strip()
         last_line = line.strip() or last_line
     returncode = process.wait()
     if returncode:
-        # tippecanoe's last line explains the failure, e.g. "Did not read any valid geometries"
-        reason = last_line or "GeoJSON to PMTiles conversion failed"
-        # parsing errors start with "<input path>:<line>:", don't expose the server path
-        reason = reason.replace(f"{file.path.as_posix()}:", "line ")
+        if returncode < 0:  # e.g. killed by the OOM killer
+            reason = f"tippecanoe killed by signal {-returncode}"
+        else:
+            # the first parsing error is the root cause, later lines are its consequences
+            reason = first_parsing_error or last_line or "GeoJSON to PMTiles conversion failed"
+        # don't expose the server path
+        reason = reason.replace(input_prefix, "line ")
         raise ValueError(f"{reason} (tippecanoe exit code {returncode})")
     log.debug(f"Successfully converted {file.file_name} to {pmtiles_name}")
 

@@ -1,4 +1,4 @@
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -17,6 +17,30 @@ async def test_geojson_to_pmtiles_invalid_geometry():
     assert message.startswith("line 14: malformed point: ")
     assert message.endswith("(tippecanoe exit code 107)")
     assert "tests/data" not in message
+
+
+@pytest.mark.parametrize(
+    "file_name,expected",
+    [
+        # the last line would be "Can't guess maxzoom (-zg) without at least two distinct..."
+        ("truncated.geojson", r"line \d+: Reached EOF without all containers being closed"),
+        # the last line would be "Did not read any valid geometries"
+        ("html_page.geojson", "line 1: Found unexpected character"),
+    ],
+)
+async def test_geojson_to_pmtiles_reports_first_parsing_error(file_name, expected):
+    with pytest.raises(ValueError, match=expected):
+        await Geojson(file_name=f"tests/data/{file_name}").to_pmtiles()
+
+
+async def test_geojson_to_pmtiles_killed():
+    process = MagicMock(stderr=["Choosing a maxzoom of -z12\n"])
+    process.wait.return_value = -9
+    with patch("subprocess.Popen", return_value=process):
+        with pytest.raises(
+            ValueError, match=r"tippecanoe killed by signal 9 \(tippecanoe exit code -9\)"
+        ):
+            await Geojson(file_name="tests/data/valid.geojson").to_pmtiles()
 
 
 async def test_geojson_to_pmtiles_valid_geometry():
