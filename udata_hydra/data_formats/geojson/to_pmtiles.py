@@ -1,4 +1,6 @@
 import logging
+import os
+import subprocess
 from typing import TYPE_CHECKING
 
 import tippecanoe
@@ -31,17 +33,23 @@ def geojson_to_pmtiles(file: Geojson) -> "PMTiles":
     log.debug(f"Converting GeoJSON file '{file.file_name}' to PMTiles file '{pmtiles_name}'")
 
     command = [
+        os.path.join(tippecanoe.BIN_DIR, "tippecanoe"),
         "--maximum-zoom=g",  # guess
         "-o",
         storage_path(pmtiles_name),
         "--force",  # don't crash if output file already exists, override it
         "--coalesce-densest-as-needed",
         "--extend-zooms-if-still-dropping",
+        "--no-progress-indicator",
         file.path.as_posix(),
     ]
-    exit_code = tippecanoe._program("tippecanoe", *command)
-    if exit_code:
-        raise ValueError(f"GeoJSON to PMTiles conversion failed with exit code {exit_code}")
+    result = subprocess.run(command, stderr=subprocess.PIPE, text=True, errors="replace")
+    if result.returncode:
+        # tippecanoe's last line explains the failure, e.g. "Did not read any valid geometries"
+        reason = result.stderr.strip().splitlines()[-1:] or [""]
+        raise ValueError(
+            f"GeoJSON to PMTiles conversion failed with exit code {result.returncode}: {reason[0]}"
+        )
     log.debug(f"Successfully converted {file.file_name} to {pmtiles_name}")
 
     return PMTiles(file_name=pmtiles_name, resource_id=file.resource_id, dataset_id=file.dataset_id)
