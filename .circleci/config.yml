@@ -4,10 +4,6 @@ parameters:
   python-version:
     type: string
     default: "3.14"
-  publish-branch:
-    type: string
-    default: "main"
-    description: "Branch whose pushes are published to PyPI"
   cache-prefix:
     type: string
     default: "py-cache-v3"
@@ -94,14 +90,14 @@ jobs:
       - store_test_results:
           path: reports/python
 
-  build:
+  version:
     docker:
       - image: ghcr.io/astral-sh/uv:python<< pipeline.parameters.python-version >>-trixie  # needs git for setuptools_scm
     steps:
       - attach_workspace:
           at: .
       - run:
-          name: Install build tools
+          name: Install setuptools-scm
           command: |
             uv pip install setuptools-scm
       - run:
@@ -112,36 +108,18 @@ jobs:
             echo "export RELEASE_VERSION=$RELEASE_VERSION" > version.sh
             chmod +x version.sh
       - run:
-          name: Display build info for debugging
+          name: Display version info for debugging
           command: |
             source version.sh
-            echo "Building a wheel release with version $RELEASE_VERSION"
+            echo "Release version: $RELEASE_VERSION"
             echo "Build number: $CIRCLE_BUILD_NUM"
             echo "Commit hash: ${CIRCLE_SHA1:0:7}"
             echo "Git tag: $CIRCLE_TAG"
-      - run:
-          name: Build a distributable package as a wheel release
-          command: |
-            uv build --wheel
-      # Build already executed above; artifacts are in dist/
-      - store_artifacts:
-          path: dist
       - persist_to_workspace:
           root: .
           paths:
             - .
             - version.sh
-
-  publish:
-    docker:
-      - image: ghcr.io/astral-sh/uv:python<< pipeline.parameters.python-version >>-trixie
-    steps:
-      - attach_workspace:
-          at: .
-      - run:
-          name: Publish on PyPI
-          command: |
-            uv publish dist/*  # use UV_PUBLISH_TOKEN
 
   create-sentry-release:
     docker:
@@ -199,7 +177,7 @@ jobs:
           when: always
 
 workflows:
-  test-build-publish:
+  test-and-release:
     when:
       not: << pipeline.parameters.run-benchmarks >>
     jobs:
@@ -210,25 +188,17 @@ workflows:
       - tests:
           requires:
             - install
-      - build:
+      - version:
           requires:
             - tests
             - lint
-      - publish:
-          requires:
-            - build
-          filters:
-            branches:
-              only:
-                - << pipeline.parameters.publish-branch >>
-          context: org-global
       - create-sentry-release:
           requires:
-            - publish
+            - version
           filters:
             branches:
               only:
-                - << pipeline.parameters.publish-branch >>
+                - main
             tags:
               only: /v[0-9]+(\.[0-9]+)*/
           context:
