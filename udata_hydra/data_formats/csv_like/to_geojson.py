@@ -22,6 +22,19 @@ def _cast_latlon(latlon: str) -> list[float]:
     return [float(lon), float(lat)]
 
 
+# csv-detective's WGS84 geo formats, see https://github.com/datagouv/csv-detective/tree/main/csv_detective/formats
+# Lambert 93 formats (latitude_l93, longitude_l93) are left out: their coordinates are not longitude/latitude
+_GEO_FORMATS = {
+    "geojson": "geojson",
+    "latlon_wgs": "latlon",
+    "lonlat_wgs": "lonlat",
+    "latitude_wgs": "latitude",
+    "latitude_wgs_fr_metropole": "latitude",
+    "longitude_wgs": "longitude",
+    "longitude_wgs_fr_metropole": "longitude",
+}
+
+
 def _detect_geo_columns(inspection: dict) -> dict[str, str] | None:
     """Detect geographical columns from csv-detective inspection results.
 
@@ -30,16 +43,11 @@ def _detect_geo_columns(inspection: dict) -> dict[str, str] | None:
     """
     geo = {}
     for column, detection in inspection["columns"].items():
-        # see csv-detective's geo formats:
-        # https://github.com/datagouv/csv-detective/tree/main/csv_detective/formats
         # geo looks like {fmt: (col, score), ...}
-        for fmt in ["geojson", "latlon", "lonlat", "latitude", "longitude"]:
-            # loop through the columns, for each geo format store the column that scored the highest
-            if fmt in detection["format"]:
-                if not geo.get(fmt):
-                    geo[fmt] = (column, detection["score"])
-                elif geo[fmt][1] < detection["score"]:
-                    geo[fmt] = (column, detection["score"])
+        fmt = _GEO_FORMATS.get(detection["format"])
+        # for each geo format, store the column that scored the highest
+        if fmt and (fmt not in geo or geo[fmt][1] < detection["score"]):
+            geo[fmt] = (column, detection["score"])
     # priority is given to geojson, then latlon, then lonlat, then latitude + longitude
     if "geojson" in geo:
         return {"geojson": geo["geojson"][0]}
