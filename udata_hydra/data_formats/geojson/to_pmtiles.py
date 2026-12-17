@@ -56,6 +56,8 @@ def geojson_to_pmtiles(file: Geojson) -> "PMTiles":
     if returncode:
         # tippecanoe's last line explains the failure, e.g. "Did not read any valid geometries"
         reason = last_line or "GeoJSON to PMTiles conversion failed"
+        # parsing errors start with "<input path>:<line>:", don't expose the server path
+        reason = reason.replace(f"{file.path.as_posix()}:", "line ")
         raise ValueError(f"{reason} (tippecanoe exit code {returncode})")
     log.debug(f"Successfully converted {file.file_name} to {pmtiles_name}")
 

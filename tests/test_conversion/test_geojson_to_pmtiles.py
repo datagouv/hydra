@@ -11,8 +11,12 @@ pytestmark = pytest.mark.asyncio
 
 async def test_geojson_to_pmtiles_invalid_geometry():
     """Test handling of invalid geometry"""
-    with pytest.raises(ValueError, match=r"malformed point.*\(tippecanoe exit code 107\)"):
+    with pytest.raises(ValueError) as exc_info:
         await Geojson(file_name="tests/data/invalid.geojson").to_pmtiles()
+    message = str(exc_info.value)
+    assert message.startswith("line 14: malformed point: ")
+    assert message.endswith("(tippecanoe exit code 107)")
+    assert "tests/data" not in message
 
 
 async def test_geojson_to_pmtiles_valid_geometry():
