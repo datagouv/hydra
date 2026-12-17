@@ -132,10 +132,10 @@ jobs:
           command: |
             source version.sh
             # Create release
-            curl https://errors.data.gouv.fr/api/0/organizations/sentry/releases/ \
+            curl --fail-with-body https://errors.data.gouv.fr/api/0/organizations/sentry/releases/ \
               -H "Authorization: Bearer ${SENTRY_AUTH_TOKEN}" \
               -H 'Content-Type: application/json' \
-              -d "{\"version\":\"${RELEASE_VERSION}\",\"ref\":\"${CIRCLE_SHA1}\",\"projects\":[\"hydra\"]}"
+              -d "{\"version\":\"udata-hydra@${RELEASE_VERSION}\",\"ref\":\"${CIRCLE_SHA1}\",\"projects\":[\"hydra\"]}"
 
   benchmark:
     docker:
