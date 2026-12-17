@@ -46,10 +46,9 @@ def geojson_to_pmtiles(file: Geojson) -> "PMTiles":
     result = subprocess.run(command, stderr=subprocess.PIPE, text=True, errors="replace")
     if result.returncode:
         # tippecanoe's last line explains the failure, e.g. "Did not read any valid geometries"
-        reason = result.stderr.strip().splitlines()[-1:] or [""]
-        raise ValueError(
-            f"GeoJSON to PMTiles conversion failed with exit code {result.returncode}: {reason[0]}"
-        )
+        lines = result.stderr.strip().splitlines()
+        reason = lines[-1] if lines else "GeoJSON to PMTiles conversion failed"
+        raise ValueError(f"{reason} (tippecanoe exit code {result.returncode})")
     log.debug(f"Successfully converted {file.file_name} to {pmtiles_name}")
 
     return PMTiles(file_name=pmtiles_name, resource_id=file.resource_id, dataset_id=file.dataset_id)
