@@ -1,13 +1,18 @@
+import csv
 import json
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 import typer
 from asyncpg import Record
 
-from udata_hydra import config
+from udata_hydra import config, context
 from udata_hydra.analysis import helpers
+from udata_hydra.analysis.exports import export_parquet
 from udata_hydra.analysis.resource import analyse_resource
+from udata_hydra.analysis.tables_index import get_previous_inspection
 from udata_hydra.cli.catalog import _insert_url_into_catalog
 from udata_hydra.cli.common import _find_check, _make_async_wrapper, cli, connection, log
 from udata_hydra.data_formats import (
@@ -16,6 +21,7 @@ from udata_hydra.data_formats import (
     Gz,
     Ogc,
     Parquet,
+    Table,
 )
 from udata_hydra.data_formats.csv_like.to_geojson import csv_to_geojson
 from udata_hydra.data_formats.detect import detect_data_format_from_check_or_catalog
@@ -23,6 +29,9 @@ from udata_hydra.data_formats.geojson.to_pmtiles import geojson_to_pmtiles
 from udata_hydra.db import parsing_table_name
 from udata_hydra.db.check import Check
 from udata_hydra.db.resource import Resource
+from udata_hydra.db.resource_exception import ResourceException
+from udata_hydra.db.resource_job_status import CRAWLABLE_CLAUSE, ResourceJobStatus
+from udata_hydra.utils import download_file, queue, storage_path
 
 
 async def _analyse_resource_cli(resource_id: str):
@@ -338,4 +347,219 @@ def analyse_ogc_cli(
     """
     return _make_async_wrapper(_analyse_ogc_cli)(
         format=format, check_id=check_id, url=url, resource_id=resource_id
+    )
+
+
+# udata extras written by hydra (see helpers.notify_udata). They reflect what data.gouv.fr
+# actually exposes, unlike `checks`, where a later crawl without re-parsing gives a new
+# last check that has no parsing_table nor parquet_url.
+_EXTRA_PARSING_TABLE = "analysis:parsing:parsing_table"
+_EXTRA_PARQUET_URL = "analysis:parsing:parquet_url"
+_EXTRA_PARSING_ERROR = "analysis:parsing:error"
+_BACKFILL_JOB = "parquet"
+_BACKFILL_STATUS = "TO_BACKFILL_PARQUET"
+
+
+def _read_backfill_candidates(catalog_path: str) -> list[tuple[str, str]]:
+    """Return (resource_id, parsing_table) for catalog rows whose udata extras show a parsed
+    table but no parquet export, sorted by resource_id so that --limit is stable across runs."""
+    # the extras column can be very large
+    csv.field_size_limit(2**31 - 1)
+    candidates = []
+    with open(catalog_path, newline="") as fd:
+        for row in csv.DictReader(fd, delimiter=";"):
+            if row.get("dataset.archived") != "False":
+                continue
+            try:
+                resource_id = str(uuid.UUID(row["id"]))
+                extras = json.loads(row.get("extras") or "{}")
+            except (ValueError, KeyError):
+                continue
+            if not isinstance(extras, dict):
+                continue
+            parsing_table = extras.get(_EXTRA_PARSING_TABLE)
+            if (
+                parsing_table
+                and not extras.get(_EXTRA_PARQUET_URL)
+                and not extras.get(_EXTRA_PARSING_ERROR)
+            ):
+                candidates.append((resource_id, parsing_table))
+    return sorted(candidates)
+
+
+async def _backfill_parquet(
+    catalog_url: str | None = None,
+    catalog_file: str | None = None,
+    dry_run: bool = False,
+    limit: int | None = None,
+) -> dict | None:
+    """Enqueue parquet exports for resources that udata shows as parsed but without parquet."""
+    if not config.DB_TO_PARQUET and not dry_run:
+        log.warning("DB_TO_PARQUET is off, no parquet export enqueued. --dry-run still works.")
+        return None
+    if catalog_file:
+        candidates = _read_backfill_candidates(catalog_file)
+    else:
+        url = catalog_url or config.CATALOG_URL
+        log.info(f"Downloading resources catalog from {url}...")
+        with NamedTemporaryFile(dir=storage_path("")) as fd:
+            await download_file(url, fd)
+            fd.flush()
+            candidates = _read_backfill_candidates(fd.name)
+    log.info(f"{len(candidates)} resources without parquet export in udata extras")
+
+    pool = await context.pool()
+    csv_pool = await context.pool("csv")
+    skipped: dict[str, int] = {}
+    enqueued = 0
+    renotified = 0
+    # rows to export, according to csv-detective: a rough measure of the batch size
+    total_lines = 0
+
+    def skip(reason: str, resource_id: str) -> None:
+        log.debug(f"Skipping parquet backfill for resource {resource_id}: {reason}")
+        skipped[reason] = skipped.get(reason, 0) + 1
+
+    for resource_id, parsing_table in candidates:
+        # CRAWLABLE_CLAUSE lets crawler=BACKOFF through: it only means the crawler waits for
+        # the domain to cool down, the export reads our own DB
+        resource = await pool.fetchrow(
+            f"SELECT dataset_id, {CRAWLABLE_CLAUSE} AS idle FROM catalog "
+            "WHERE resource_id = $1 AND deleted = FALSE",
+            resource_id,
+        )
+        if resource is None:
+            skip("not_in_catalog", resource_id)
+            continue
+        if not resource["idle"]:
+            skip("busy", resource_id)
+            continue
+
+        # the latest table for this resource must be the one udata knows about; purged tables are
+        # ignored, like get_previous_inspection does
+        latest_table = await csv_pool.fetchval(
+            "SELECT parsing_table FROM tables_index WHERE resource_id = $1 AND deleted_at IS NULL "
+            "ORDER BY created_at DESC LIMIT 1",
+            resource_id,
+        )
+        if latest_table != parsing_table:
+            skip("table_mismatch", resource_id)
+            continue
+
+        # The export writes parquet_url on this check, then sends its whole analysis:parsing
+        # group to udata: it must be the check that produced the table, not the last check.
+        check = await pool.fetchrow(
+            "SELECT * FROM checks WHERE resource_id = $1 AND parsing_table = $2 "
+            "ORDER BY id DESC LIMIT 1",
+            resource_id,
+            parsing_table,
+        )
+        if check is None:
+            skip("no_matching_check", resource_id)
+            continue
+        # exported locally but udata has no parquet_url (e.g. the notification failed): resend it
+        if check["parquet_url"]:
+            if not dry_run:
+                await helpers.notify_udata(resource, check)
+            renotified += 1
+            continue
+
+        try:
+            # JSONB reorders csv_detective keys; the header array keeps the file's column order.
+            inspection = await get_previous_inspection(resource_id)
+        except Exception:
+            log.exception(f"Could not get the inspection of resource {resource_id}")
+            inspection = None
+        # None: the inspection predates the header array, or the table was purged meanwhile
+        if inspection is None:
+            skip("inspection_failed", resource_id)
+            continue
+
+        if not dry_run:
+            # lock the resource so that the crawler leaves it alone until the export is done,
+            # the export job clears the parquet status when it finishes
+            locked = await pool.fetchval(
+                "INSERT INTO resource_job_status (resource_id, job, state, since) "
+                "SELECT resource_id, $1, $2, $3 FROM catalog "
+                f"WHERE resource_id = $4 AND deleted = FALSE AND {CRAWLABLE_CLAUSE} "
+                "ON CONFLICT (resource_id, job) DO NOTHING "
+                "RETURNING resource_id",
+                _BACKFILL_JOB,
+                _BACKFILL_STATUS,
+                datetime.now(timezone.utc),
+                resource_id,
+            )
+            if locked is None:
+                skip("busy", resource_id)
+                continue
+            exception = await ResourceException.get_by_resource_id(resource_id)
+            try:
+                queue.enqueue(
+                    export_parquet,
+                    table=Table(
+                        table_name=parsing_table,
+                        inspection=inspection,
+                        resource_id=resource_id,
+                        dataset_id=resource["dataset_id"],
+                    ),
+                    check=dict(check),
+                    _priority="low",
+                    _exception=bool(exception),
+                )
+            except Exception:
+                await ResourceJobStatus.clear(resource_id, _BACKFILL_JOB)
+                raise
+
+        if type(inspection.get("total_lines")) is int:
+            total_lines += inspection["total_lines"]
+        enqueued += 1
+        if limit is not None and enqueued >= limit:
+            break
+
+    summary = {
+        "candidates": len(candidates),
+        "enqueued": enqueued,
+        "renotified": renotified,
+        "skipped": skipped,
+        "total_lines": total_lines,
+    }
+    log.info(f"Parquet backfill dry_run={dry_run} {summary}")
+    return summary
+
+
+@cli.command(name="backfill-parquet")
+def backfill_parquet_cli(
+    catalog_url: str | None = typer.Option(
+        None, help="URL of the resources catalog to read udata extras from, defaults to config"
+    ),
+    catalog_file: str | None = typer.Option(
+        None, help="Local copy of the resources catalog, used instead of downloading it"
+    ),
+    dry_run: bool = typer.Option(
+        False,
+        "--dry-run",
+        help="Count candidates and their total lines without locking resources nor enqueueing jobs",
+    ),
+    limit: int | None = typer.Option(
+        None,
+        "--limit",
+        min=1,
+        help=(
+            "Stop after this many exports. With --dry-run, limits how many candidates are counted. "
+            "Exported resources leave the candidates once udata has regenerated the catalog"
+        ),
+    ),
+):
+    """Enqueue parquet exports for parsed resources that udata shows without a parquet file.
+
+    Candidates come from the udata extras in the resources catalog, then are checked against
+    the local tables. Run on a single host. Jobs go to the shared low-priority queue.
+    Queued resources get the parquet=TO_BACKFILL_PARQUET job status until their export is done.
+    load-catalog deletes statuses older than STUCK_THRESHOLD_SECONDS: exports still waiting in
+    the queue by then lose their lock, and the crawler can pick their resource again.
+    Wait for a new catalog between batches: until then, the resources exported by the previous
+    batches are still candidates, and udata gets notified of each of them again.
+    """
+    return _make_async_wrapper(_backfill_parquet)(
+        catalog_url=catalog_url, catalog_file=catalog_file, dry_run=dry_run, limit=limit
     )
