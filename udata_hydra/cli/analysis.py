@@ -421,8 +421,8 @@ async def _backfill_parquet(
         skipped[reason] = skipped.get(reason, 0) + 1
 
     for resource_id, parsing_table in candidates:
-        # CRAWLABLE_CLAUSE lets crawler=BACKOFF through: it only means the crawler waits for
-        # the domain to cool down, the export reads our own DB
+        # CRAWLABLE_CLAUSE lets crawler=BACKOFF through: it means the crawler waits for
+        # the domain to cool down, but the parquet export only reads our own DB
         resource = await pool.fetchrow(
             f"SELECT dataset_id, {CRAWLABLE_CLAUSE} AS idle FROM catalog "
             "WHERE resource_id = $1 AND deleted = FALSE",
