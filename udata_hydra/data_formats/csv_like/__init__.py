@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING
 
 from asyncpg import Record
 
+import udata_hydra.utils.ods  # noqa: F401 - fixes how pandas reads the booleans of ods files
 from udata_hydra import config
 from udata_hydra.analysis import helpers
 from udata_hydra.analysis.tables_index import get_previous_inspection
@@ -182,3 +183,9 @@ class Xlsx(CsvLike):
     standard_mime_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     valid_mime_types = {standard_mime_type}
     max_filesize_allowed = int(config.MAX_FILESIZE_ALLOWED["xlsx"])
+
+
+class Ods(CsvLike):
+    standard_mime_type = "application/vnd.oasis.opendocument.spreadsheet"
+    valid_mime_types = {standard_mime_type}
+    max_filesize_allowed = int(config.MAX_FILESIZE_ALLOWED["ods"])

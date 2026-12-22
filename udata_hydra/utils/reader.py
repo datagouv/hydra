@@ -5,6 +5,7 @@ from typing import Generator
 
 import openpyxl
 import xlrd
+from csv_detective.parsing.excel import parse_excel
 
 
 def generate_dialect(inspection: dict) -> stdcsv.Dialect:
@@ -50,6 +51,15 @@ class Reader:
             self.sheet = self.file[self.inspection["sheet_name"]]
             self.reader = self._excel_reader()
 
+        elif self.inspection.get("engine") == "odf":
+            # there is no row iterator for ods files: the whole sheet is loaded, by the function
+            # csv-detective inspects it with, so that the values are the ones it typed
+            self.file = None
+            table, *_ = parse_excel(
+                self.file_path, engine="odf", sheet_name=self.inspection["sheet_name"]
+            )
+            self.reader = self._dataframe_reader(table)
+
         else:
             self.file = open(self.file_path, encoding=self.inspection["encoding"])
             self.reader = stdcsv.reader(
@@ -74,6 +84,12 @@ class Reader:
             if idx <= self.nb_skip:
                 continue
             yield [_excel_value(c.value) for c in row]
+
+    @staticmethod
+    def _dataframe_reader(table) -> Generator:
+        for row in table.itertuples(index=False, name=None):
+            # everything is read as str, except for the empty cells which are NaN
+            yield [value if isinstance(value, str) else None for value in row]
 
     def __iter__(self):
         return self.reader

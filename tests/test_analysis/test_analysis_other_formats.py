@@ -6,7 +6,7 @@ from asyncpg.exceptions import UndefinedTableError
 
 from udata_hydra.analysis.helpers import download_from_check
 from udata_hydra.analysis.resource import analyse_resource
-from udata_hydra.data_formats import Gz, Xls, Xlsx
+from udata_hydra.data_formats import Gz, Ods, Xls, Xlsx
 from udata_hydra.db import parsing_table_name
 from udata_hydra.db.resource_job_status import ResourceJobStatus
 
@@ -21,6 +21,7 @@ JSON_GZ_BODY = gzip.compress(b'{"structures": [{"id": 1}, {"id": 2}]}')
         (Gz, "20190618-annuaire-diagnostiqueurs_compressed.csv.gz", 29),
         (Xls, "catalog.xls", 2),
         (Xlsx, "catalog.xlsx", 2),
+        (Ods, "catalog.ods", 2),
     ),
 )
 async def test_formats_analysis(setup_catalog, rmock, db, fake_check, produce_mock, file_and_count):

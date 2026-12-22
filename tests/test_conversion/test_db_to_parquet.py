@@ -39,10 +39,11 @@ def _reference_table_from_csv(file_path: Path, inspection: dict) -> pa.Table:
         ("catalog.csv", 2),
         ("catalog.xls", 2),
         ("catalog.xlsx", 2),
+        ("catalog.ods", 2),
     ),
 )
 async def test_reference_table_from_csv(file_and_count):
-    """Catalog fixtures: typed Arrow table row count and Parquet serialization for CSV / XLS / XLSX."""
+    """Catalog fixtures: typed Arrow table row count and Parquet serialization for CSV / XLS / XLSX / ODS."""
     filename, expected_count = file_and_count
     file = CsvLike(file_name=f"tests/data/{filename}")
     inspection = await file.inspect()
