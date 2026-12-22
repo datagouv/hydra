@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.14.8 (2026-12-22)
+
+- ci: remove pypi publish ([#535](https://github.com/datagouv/hydra/pull/535))
+- docs: rename api-tabular to tabular-api in comments ([#533](https://github.com/datagouv/hydra/pull/533))
+- feat(db): add transaction for csv-to-db ([#456](https://github.com/datagouv/hydra/pull/456))
+- fix: merge nested tables of local config with defaults ([#532](https://github.com/datagouv/hydra/pull/532))
+
+
 ## 2.14.7 (2026-12-16)
 
 - chore: upgrade CSV detective to 0.13.1 ([#531](https://github.com/datagouv/hydra/pull/531))
