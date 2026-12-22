@@ -238,50 +238,81 @@ async def test_db_to_geojson_many_columns(db, clean_db, fake_check, insert_fake_
     assert "long" not in feat["properties"]
 
 
-def _geo_col(formats: dict[str, float], score: float = 1.0) -> dict:
-    return {"format": formats, "score": score}
+def _geo_col(fmt: str, score: float = 1.0) -> dict:
+    return {"format": fmt, "score": score}
 
 
 @pytest.mark.parametrize(
     "inspection,expected",
     (
         (
-            {"columns": {"geom": _geo_col({"geojson": 1.0}), "coords": _geo_col({"latlon": 1.0})}},
+            {"columns": {"geom": _geo_col("geojson"), "coords": _geo_col("latlon_wgs")}},
             {"geojson": "geom"},
         ),
         (
-            {"columns": {"coords": _geo_col({"latlon": 1.0})}},
+            {"columns": {"coords": _geo_col("latlon_wgs")}},
             {"latlon": "coords"},
         ),
         (
-            {"columns": {"geopoint": _geo_col({"lonlat": 1.0})}},
+            {"columns": {"geopoint": _geo_col("lonlat_wgs")}},
             {"lonlat": "geopoint"},
         ),
         (
             {
                 "columns": {
-                    "lat": _geo_col({"latitude": 1.0}),
-                    "long": _geo_col({"longitude": 1.0}),
+                    "lat": _geo_col("latitude_wgs"),
+                    "long": _geo_col("longitude_wgs"),
                 }
             },
             {"latitude": "lat", "longitude": "long"},
         ),
         (
-            {"columns": {"lat": _geo_col({"latitude": 1.0})}},
+            {
+                "columns": {
+                    "lat": _geo_col("latitude_wgs_fr_metropole"),
+                    "long": _geo_col("longitude_wgs_fr_metropole"),
+                }
+            },
+            {"latitude": "lat", "longitude": "long"},
+        ),
+        (
+            {"columns": {"lat": _geo_col("latitude_wgs")}},
             None,
         ),
         (
-            {"columns": {"nombre": _geo_col({}), "score": _geo_col({})}},
+            {"columns": {"nombre": _geo_col("int"), "score": _geo_col("float")}},
             None,
         ),
         (
             {
                 "columns": {
-                    "low": _geo_col({"latlon": 1.0}, score=0.3),
-                    "high": _geo_col({"latlon": 1.0}, score=0.9),
+                    "low": _geo_col("latlon_wgs", score=0.3),
+                    "high": _geo_col("latlon_wgs", score=0.9),
                 }
             },
             {"latlon": "high"},
+        ),
+        # Lambert 93 columns are not longitude/latitude: the WGS84 ones are picked instead
+        (
+            {
+                "columns": {
+                    "coordonnee_x": _geo_col("longitude_l93", score=1.5),
+                    "coordonnee_y": _geo_col("latitude_l93", score=1.5),
+                    "latitude": _geo_col("latitude_wgs_fr_metropole", score=1.5),
+                    "longitude": _geo_col("longitude_wgs_fr_metropole", score=1.5),
+                }
+            },
+            {"latitude": "latitude", "longitude": "longitude"},
+        ),
+        # and without WGS84 columns, there is nothing to map
+        (
+            {
+                "columns": {
+                    "coordonnee_x": _geo_col("longitude_l93"),
+                    "coordonnee_y": _geo_col("latitude_l93"),
+                }
+            },
+            None,
         ),
     ),
 )
