@@ -3,6 +3,7 @@ from tempfile import NamedTemporaryFile
 
 import openpyxl
 import pytest
+from odf.element import Element
 from odf.opendocument import OpenDocumentSpreadsheet
 from odf.table import Table, TableCell, TableRow
 from odf.text import P
@@ -35,7 +36,7 @@ def test_excel_reader_reads_values_like_csv_detective():
     assert isinstance(rows[0][0], int)
 
 
-def _ods_cell(value) -> TableCell:
+def _ods_cell(value) -> Element:
     if value is None:
         return TableCell()
     if isinstance(value, bool):
