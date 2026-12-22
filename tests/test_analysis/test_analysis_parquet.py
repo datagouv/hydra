@@ -283,12 +283,13 @@ async def test_parquet_resource_serving_something_else_keeps_its_table(
     check, table = await _analyse_producer_parquet(rmock, fake_check)
     rmock.get(check["url"], status=200, body=b"a,b\n1,2\n3,4\n")
     file = await helpers.download_from_check(check, Parquet)
-    with (
-        patch("udata_hydra.config.PARQUET_TO_DB", True),
-        pytest.raises(ParseException) as exc,
-    ):
-        await file.analyse(check=check)
-    assert exc.value.step == "parquet_analysis"
+    with patch("udata_hydra.config.PARQUET_TO_DB", True):
+        assert await file.analyse(check=check) is None
+    # the error is stored in the check, like for a CSV
+    res = await db.fetchrow("SELECT parsing_error, parsing_finished_at FROM checks")
+    assert res["parsing_error"].startswith("parquet_analysis:")
+    assert res["parsing_finished_at"] is not None
+    assert await ResourceJobStatus.for_resource(check["resource_id"]) == {}
 
     rows = await db.fetch(f'SELECT name FROM "{table.table_name}"')
     assert len(rows) == len(_producer_dataframe())

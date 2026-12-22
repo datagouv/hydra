@@ -14,8 +14,10 @@ from udata_hydra.db.resource_exception import ResourceException
 from udata_hydra.db.resource_index import ResourceIndex
 from udata_hydra.db.resource_job_status import ResourceJobStatus
 from udata_hydra.utils import (
+    IOException,
     ParseException,
     Timer,
+    handle_parse_exception,
     queue,
 )
 
@@ -88,6 +90,10 @@ class Parquet(DataFormat):
                     "parsing_finished_at": datetime.now(timezone.utc),
                 },
             )
+        except (ParseException, IOException) as e:
+            # no table to drop: to_db replaces the previous one only once the new one is complete
+            await handle_parse_exception(e, None, check)
+            return None
         finally:
             timer.stop()
             await ResourceJobStatus.clear(resource_id, "parquet")
