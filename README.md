@@ -11,7 +11,7 @@ URLs are crawled via _aiohttp_, catalog and crawled metadata are stored in a _Po
 
 Since it's called _hydra_, it also has mythical powers embedded:
 - analyse remote resource metadata over time to detect changes in the smartest way possible
-- if the remote resource is tabular (csv or excel-like), convert it to a PostgreSQL table, ready for APIfication, and to parquet to offer another distribution of the data
+- if the remote resource is tabular (csv, excel or ods), convert it to a PostgreSQL table, ready for APIfication, and to parquet to offer another distribution of the data
 - if the remote resource is a geojson, convert it to PMTiles to offer another distribution of the data
 - if the remote resource is parquet, ingest it into a PostgreSQL table for API exposition (similarly to csv/excel resources)
 - if the remote resource is a zip archive holding a single analysable file, extract it and analyse it as its own format
@@ -95,7 +95,7 @@ Workers process three RQ queues in order: **`high`**, **`default`**, **`low`**.
 | Function | Queue | When it runs |
 |----------|-------|--------------|
 | `analyse_resource` | `default` (priority crawl) or `low` (regular crawl) | After a successful crawl/check |
-| `Csv/Xls/Xlsx(...).analyse` | `default`, or `high` via API/CLI | When a tabular file needs parsing |
+| `Csv/Xls/Xlsx/Ods(...).analyse` | `default`, or `high` via API/CLI | When a tabular file needs parsing |
 | `Geojson(...).analyse` | `default`, or `high` via API/CLI | When a GeoJSON file needs parsing |
 | `Parquet(...).analyse` | `default`, or `high` via API/CLI | When a Parquet file needs metadata extraction |
 | `Wfs/Wms.analyse` | `default`, or `high` via API/CLI | When an OGC service needs analysis |

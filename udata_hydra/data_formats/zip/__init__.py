@@ -8,7 +8,7 @@ from asyncpg import Record
 
 from udata_hydra import config
 from udata_hydra.analysis import helpers
-from udata_hydra.data_formats.csv_like import Csv, Xls, Xlsx
+from udata_hydra.data_formats.csv_like import Csv, Ods, Xls, Xlsx
 from udata_hydra.data_formats.data_format import DataFormat
 from udata_hydra.data_formats.geojson import Geojson
 from udata_hydra.data_formats.parquet import Parquet
@@ -30,6 +30,7 @@ DATA_EXTENSIONS: dict[str, type[DataFormat]] = {
     ".tsv": Csv,
     ".xls": Xls,
     ".xlsx": Xlsx,
+    ".ods": Ods,
     ".geojson": Geojson,
     ".parquet": Parquet,
 }

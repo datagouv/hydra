@@ -7,6 +7,7 @@ from udata_hydra.data_formats import (
     Csv,
     Geojson,
     Gz,
+    Ods,
     Xls,
     Xlsx,
 )
@@ -53,6 +54,11 @@ from udata_hydra.data_formats.detect import (
             {"content-type": ("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
             "https://example.com/data.xlsx",
             Xlsx,
+        ),
+        (
+            {"content-type": "application/vnd.oasis.opendocument.spreadsheet"},
+            "https://example.com/data.ods",
+            Ods,
         ),
     ),
 )

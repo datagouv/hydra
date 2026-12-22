@@ -1,4 +1,4 @@
-from udata_hydra.data_formats.csv_like import Csv, CsvLike, Xls, Xlsx  # noqa
+from udata_hydra.data_formats.csv_like import Csv, CsvLike, Ods, Xls, Xlsx  # noqa
 from udata_hydra.data_formats.gz import Gz  # noqa
 from udata_hydra.data_formats.data_format import DataFormat  # noqa
 from udata_hydra.data_formats.geojson import Geojson  # noqa

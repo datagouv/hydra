@@ -3,7 +3,7 @@ import json
 from asyncpg import Record
 
 from udata_hydra import context
-from udata_hydra.data_formats.csv_like import Csv, Xls, Xlsx
+from udata_hydra.data_formats.csv_like import Csv, Ods, Xls, Xlsx
 from udata_hydra.data_formats.data_format import DataFormat
 from udata_hydra.data_formats.geojson import Geojson
 from udata_hydra.data_formats.gz import Gz
@@ -11,7 +11,7 @@ from udata_hydra.data_formats.ogc import Wfs, Wms
 from udata_hydra.data_formats.parquet import Parquet
 from udata_hydra.data_formats.zip import Zip
 
-PAYLOAD_FORMATS: tuple[type[DataFormat], ...] = (Csv, Xls, Xlsx, Geojson, Parquet)
+PAYLOAD_FORMATS: tuple[type[DataFormat], ...] = (Csv, Xls, Xlsx, Ods, Geojson, Parquet)
 
 
 def _strip_gz_suffix(value: str | None) -> str | None:
@@ -55,8 +55,8 @@ async def detect_data_format_from_check_or_catalog(check: dict) -> type[DataForm
 
     # A "*.zip" catalog format wins over another format's mime type: an archive announced as such
     # stays an archive whatever it is served as. The reverse would be wrong, hence the two halves:
-    # an xlsx is a zip container, so a resource declared xlsx and served as "application/zip" must
-    # keep being analysed as an xlsx. Zip only gets to win on its mime type below, last.
+    # an xlsx (or an ods) is a zip container, so a resource declared xlsx and served as
+    # "application/zip" must keep being analysed as an xlsx. Zip only gets to win on its mime type below, last.
     if Zip.detect_from_catalog_format(resource_format):
         return Zip
 
@@ -65,6 +65,7 @@ async def detect_data_format_from_check_or_catalog(check: dict) -> type[DataForm
         Gz,
         Xls,
         Xlsx,
+        Ods,
         Geojson,
         Parquet,
         Wfs,

@@ -10,7 +10,7 @@ from asyncpg.exceptions import UndefinedTableError
 from tests.conftest import RESOURCE_ID, SIMPLE_CSV_CONTENT
 from udata_hydra.analysis.helpers import download_from_check
 from udata_hydra.analysis.resource import analyse_resource
-from udata_hydra.data_formats import Csv, Geojson, Gz, Parquet, Xls, Xlsx, Zip
+from udata_hydra.data_formats import Csv, Geojson, Gz, Ods, Parquet, Xls, Xlsx, Zip
 from udata_hydra.data_formats.data_format import DataFormat
 from udata_hydra.data_formats.detect import detect_data_format_from_check_or_catalog
 from udata_hydra.db.resource import Resource
@@ -287,6 +287,7 @@ async def test_analyse_zip_leaves_no_file_behind(
         ("data.tsv", Csv),
         ("data.xls", Xls),
         ("data.xlsx", Xlsx),
+        ("data.ods", Ods),
         ("data.geojson", Geojson),
         ("data.parquet", Parquet),
         ("data.txt", Csv),
@@ -310,7 +311,7 @@ async def test_extract_hands_the_member_to_its_own_format(
     extracted.path.unlink()
 
 
-@pytest.mark.parametrize("filename", ("catalog.xls", "catalog.xlsx"))
+@pytest.mark.parametrize("filename", ("catalog.xls", "catalog.xlsx", "catalog.ods"))
 async def test_analyse_zip_with_a_single_excel_file(
     setup_catalog, rmock, db, fake_check, produce_mock, filename
 ):
@@ -351,6 +352,7 @@ async def test_analyse_resource_extracts_zip(setup_catalog, rmock, db, fake_chec
         # of another format must not lose to the zip mime type
         ("xlsx", "application/zip", None, Xlsx),
         ("xlsx", "application/x-zip-compressed", None, Xlsx),
+        ("ods", "application/zip", None, Ods),
     ),
 )
 async def test_detect_zip_from_check_or_catalog(
