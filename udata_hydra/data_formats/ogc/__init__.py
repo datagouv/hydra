@@ -189,7 +189,8 @@ class Ogc(DataFormat):
         try:
             if check_id:
                 check = await Check.update(
-                    check_id, {"parsing_started_at": datetime.now(timezone.utc)}
+                    check_id,
+                    {"parsing_started_at": datetime.now(timezone.utc), "parsing_error": None},
                 )  # type: ignore
 
             # Try connecting with version fallback

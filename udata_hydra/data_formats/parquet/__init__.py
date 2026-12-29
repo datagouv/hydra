@@ -10,12 +10,15 @@ from udata_hydra.analysis import helpers
 from udata_hydra.data_formats.data_format import DataFormat
 from udata_hydra.data_formats.table import Table
 from udata_hydra.db.check import Check
+from udata_hydra.db.resource import Resource
 from udata_hydra.db.resource_exception import ResourceException
 from udata_hydra.db.resource_index import ResourceIndex
 from udata_hydra.db.resource_job_status import ResourceJobStatus
 from udata_hydra.utils import (
+    IOException,
     ParseException,
     Timer,
+    handle_parse_exception,
     queue,
 )
 
@@ -62,7 +65,8 @@ class Parquet(DataFormat):
 
         try:
             check = await Check.update(
-                check["id"], {"parsing_started_at": datetime.now(timezone.utc)}
+                check["id"],
+                {"parsing_started_at": datetime.now(timezone.utc), "parsing_error": None},
             )  # type: ignore[assignment]
 
             # analyse the whole file with csv-detective
@@ -88,6 +92,11 @@ class Parquet(DataFormat):
                     "parsing_finished_at": datetime.now(timezone.utc),
                 },
             )
+        except (ParseException, IOException) as e:
+            # no table to drop: to_db replaces the previous one only once the new one is complete
+            check = await handle_parse_exception(e, None, check)  # type: ignore[assignment]
+            await helpers.notify_udata(await Resource.get(resource_id), check)
+            return None
         finally:
             timer.stop()
             await ResourceJobStatus.clear(resource_id, "parquet")
