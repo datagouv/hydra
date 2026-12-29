@@ -64,7 +64,8 @@ class Parquet(DataFormat):
 
         try:
             check = await Check.update(
-                check["id"], {"parsing_started_at": datetime.now(timezone.utc)}
+                check["id"],
+                {"parsing_started_at": datetime.now(timezone.utc), "parsing_error": None},
             )  # type: ignore[assignment]
 
             # analyse the whole file with csv-detective

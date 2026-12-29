@@ -67,7 +67,8 @@ class CsvLike(DataFormat):
         table = None
         try:
             check = await Check.update(
-                check["id"], {"parsing_started_at": datetime.now(timezone.utc)}
+                check["id"],
+                {"parsing_started_at": datetime.now(timezone.utc), "parsing_error": None},
             )  # type: ignore[assignment]
             # Launch csv-detective against given file
             try:
