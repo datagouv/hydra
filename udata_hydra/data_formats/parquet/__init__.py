@@ -10,6 +10,7 @@ from udata_hydra.analysis import helpers
 from udata_hydra.data_formats.data_format import DataFormat
 from udata_hydra.data_formats.table import Table
 from udata_hydra.db.check import Check
+from udata_hydra.db.resource import Resource
 from udata_hydra.db.resource_exception import ResourceException
 from udata_hydra.db.resource_index import ResourceIndex
 from udata_hydra.db.resource_job_status import ResourceJobStatus
@@ -93,7 +94,8 @@ class Parquet(DataFormat):
             )
         except (ParseException, IOException) as e:
             # no table to drop: to_db replaces the previous one only once the new one is complete
-            await handle_parse_exception(e, None, check)
+            check = await handle_parse_exception(e, None, check)  # type: ignore[assignment]
+            await helpers.notify_udata(await Resource.get(resource_id), check)
             return None
         finally:
             timer.stop()

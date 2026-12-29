@@ -279,16 +279,25 @@ async def test_parquet_resource_serving_something_else_keeps_its_table(
 ):
     """csv-detective would read a CSV served as a parquet resource: the analysis must fail before
     the table of the previous version is dropped."""
-    mocker.patch("udata_hydra.data_formats.parquet.queue.enqueue")
-    check, table = await _analyse_producer_parquet(rmock, fake_check)
+    mock_enqueue = mocker.patch("udata_hydra.data_formats.parquet.queue.enqueue")
+    previous_check, table = await _analyse_producer_parquet(rmock, fake_check)
+    mock_enqueue.reset_mock()
+    check = await fake_check(url=previous_check["url"])
     rmock.get(check["url"], status=200, body=b"a,b\n1,2\n3,4\n")
     file = await helpers.download_from_check(check, Parquet)
     with patch("udata_hydra.config.PARQUET_TO_DB", True):
         assert await file.analyse(check=check) is None
     # the error is stored in the check, like for a CSV
-    res = await db.fetchrow("SELECT parsing_error, parsing_finished_at FROM checks")
+    res = await db.fetchrow(
+        "SELECT parsing_error, parsing_finished_at FROM checks WHERE id = $1", check["id"]
+    )
     assert res["parsing_error"].startswith("parquet_analysis:")
     assert res["parsing_finished_at"] is not None
+    # and sent to udata, without the table of the previous version
+    mock_enqueue.assert_called_once()
+    payload = mock_enqueue.call_args.kwargs["document"].payload
+    assert payload["analysis:parsing:error"] == res["parsing_error"]
+    assert payload["analysis:parsing:parsing_table"] is None
     assert await ResourceJobStatus.for_resource(check["resource_id"]) == {}
 
     rows = await db.fetch(f'SELECT name FROM "{table.table_name}"')
