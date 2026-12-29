@@ -3,7 +3,7 @@ import re
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Literal, TypedDict
+from typing import Any, TypedDict
 from urllib.parse import parse_qs, urlparse
 
 from asyncpg import Record
@@ -49,7 +49,6 @@ SERVICE_MAPPING: dict[str, OgcService] = {
 }
 # build the GetCapabilities URL owslib would request, for each version
 CAPABILITIES_READERS = {"wfs": WFSCapabilitiesReader, "wms": WMSCapabilitiesReader}
-OgcFormatLiteral = Literal["wfs", "wms"]
 
 
 class OgcLayer(TypedDict):
