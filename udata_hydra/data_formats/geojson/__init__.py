@@ -16,7 +16,8 @@ log = logging.getLogger("udata-hydra")
 
 class Geojson(DataFormat):
     standard_mime_type = "application/vnd.geo+json"
-    valid_mime_types = {standard_mime_type}
+    # "application/geo+json" is the registered type (RFC 7946), the "vnd" one is its predecessor
+    valid_mime_types = {standard_mime_type, "application/geo+json"}
     max_filesize_allowed = int(config.MAX_FILESIZE_ALLOWED["geojson"])
     check_url = "geojson"
     further_analysis = True

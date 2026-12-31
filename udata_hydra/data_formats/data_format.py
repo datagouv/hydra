@@ -62,7 +62,12 @@ class DataFormat(ABC):
     @classmethod
     def detect_from_catalog_format(cls, format: str | None) -> bool:
         # overridden in specific formats
-        return cls.__name__.lower() == format
+        # the catalog sometimes holds the mime type without its prefix,
+        # e.g. "vnd.apache.parquet" for "application/vnd.apache.parquet"
+        return format in {
+            cls.__name__.lower(),
+            cls.standard_mime_type.split("/")[-1],
+        }
 
     @classmethod
     async def is_analysis_due(cls, check: dict, has_changed: bool, must_analyse: bool) -> bool:

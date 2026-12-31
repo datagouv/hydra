@@ -7,6 +7,7 @@ from udata_hydra.data_formats import (
     Csv,
     Geojson,
     Gz,
+    Parquet,
     Xls,
     Xlsx,
 )
@@ -54,6 +55,11 @@ from udata_hydra.data_formats.detect import (
             "https://example.com/data.xlsx",
             Xlsx,
         ),
+        (
+            {"content-type": "application/geo+json; charset=utf-8"},
+            "https://example.com/data",
+            Geojson,
+        ),
     ),
 )
 async def test_detect_tabular_from_headers(clean_db, headers, url, expected):
@@ -75,6 +81,28 @@ async def test_gzip_catalog_format_is_detected_as_gz(
         "resource_id": RESOURCE_ID,
     }
     assert await detect_data_format_from_check_or_catalog(check) == Gz
+
+
+@pytest.mark.parametrize(
+    "resource_format,expected",
+    (
+        ("vnd.ms-excel", Xls),
+        ("vnd.openxmlformats-officedocument.spreadsheetml.sheet", Xlsx),
+        ("vnd.apache.parquet", Parquet),
+        # only exact names match, not any label containing "csv"
+        ("csv, json, excel, shp", None),
+    ),
+)
+async def test_detect_from_catalog_format(
+    clean_db, insert_fake_resource, resource_format, expected
+):
+    await insert_fake_resource(format=resource_format)
+    check = {
+        "headers": json.dumps({"content-type": "application/octet-stream"}),
+        "url": "https://example.com/data",
+        "resource_id": RESOURCE_ID,
+    }
+    assert await detect_data_format_from_check_or_catalog(check) == expected
 
 
 @pytest.mark.parametrize(
