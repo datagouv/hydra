@@ -1,6 +1,7 @@
 from urllib.parse import urlparse
 
 from aiohttp import ClientSession
+import pytest
 
 from udata_hydra.crawl.check_resources import (
     RESOURCE_RESPONSE_STATUSES,
@@ -8,7 +9,7 @@ from udata_hydra.crawl.check_resources import (
 )
 from udata_hydra.db.resource import Resource
 
-pytestmark = __import__("pytest").mark.asyncio
+pytestmark = pytest.mark.asyncio
 
 
 async def test_backoff_path_preserves_resource_priority(
