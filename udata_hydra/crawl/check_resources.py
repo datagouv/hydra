@@ -96,7 +96,6 @@ async def check_resource(
         log.info(f"backoff {domain} ({reason})")
         # skip this URL, it will come back in a next batch
         await ResourceJobStatus.set(str(resource["resource_id"]), "crawler", "BACKOFF")
-        await Resource.update(str(resource["resource_id"]), data={"priority": False})
         return RESOURCE_RESPONSE_STATUSES["BACKOFF"]
 
     try:

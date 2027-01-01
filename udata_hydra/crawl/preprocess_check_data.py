@@ -81,7 +81,7 @@ async def preprocess_check_data(dataset_id: str, check_data: dict) -> dict:
     # Clear crawler status so that it's not forbidden to be checked again.
     # Reset priority so that it's not prioritised anymore.
     await ResourceJobStatus.clear(check_data["resource_id"], "crawler")
-    await Resource.update(check_data["resource_id"], data={"priority": False})
+    await Resource.reset_priority(check_data["resource_id"], url=check_data["url"])
 
     return new_check
 
