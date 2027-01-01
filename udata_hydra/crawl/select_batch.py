@@ -54,6 +54,14 @@ async def select_batch_resources_to_check() -> list[Record]:
                 FROM catalog
                 WHERE {excluded}
                 AND priority = True
+                AND NOT EXISTS (
+                    SELECT 1
+                    FROM resource_job_status backoff
+                    WHERE backoff.resource_id = catalog.resource_id
+                      AND backoff.job = 'crawler'
+                      AND backoff.state = 'BACKOFF'
+                      AND backoff.since > NOW() - make_interval(secs => {config.BACKOFF_PERIOD})
+                )
             ) s
             ORDER BY random() LIMIT {config.BATCH_SIZE}
         """
