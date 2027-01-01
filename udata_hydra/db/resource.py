@@ -61,6 +61,19 @@ class Resource:
             return await connection.fetchrow(q, *data.values(), resource_id)
 
     @classmethod
+    async def reset_priority(cls, resource_id: str, url: str) -> Record | None:
+        """Reset priority only if the checked URL is still the catalog URL."""
+        pool = await context.pool()
+        async with pool.acquire() as connection:
+            q = """
+                UPDATE catalog
+                SET priority = FALSE
+                WHERE resource_id = $1 AND url = $2
+                RETURNING *;
+            """
+            return await connection.fetchrow(q, resource_id, url)
+
+    @classmethod
     async def update_or_insert(
         cls,
         dataset_id: str,
