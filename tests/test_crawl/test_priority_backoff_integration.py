@@ -1,7 +1,7 @@
 from urllib.parse import urlparse
 
-from aiohttp import ClientSession
 import pytest
+from aiohttp import ClientSession
 
 from udata_hydra.crawl.check_resources import (
     RESOURCE_RESPONSE_STATUSES,
